@@ -42,7 +42,8 @@ from .files import BoundedOutput, ExportSizeLimit, _format, _text_options, check
 from .limits import MAX_PROCESSING_BYTES, ProcessingLimit
 from .pipeline import run_pipeline
 from .query import MAX_SQL_EXPORT_BYTES, MAX_SQL_EXPORT_ROWS, QUERY_TIMEOUT_SECONDS, export_query_csv, query_preview, query_sources
-from .store import MissingDataset, SnapshotUnavailable, StaleRevision, Workspace, columns, filter_expression, page
+from .row_filters import filter_expression
+from .store import MissingDataset, SnapshotUnavailable, StaleRevision, Workspace, columns, page
 from .temporal_values import present_temporals
 
 WEB_ROOT = Path(__file__).with_name("web")
@@ -260,7 +261,7 @@ def compact_import_note(note):
     return json_data(result)
 
 
-def import_preview_cell(cell):
+def bounded_preview_cell(cell):
     if cell.null_count():
         return None, None
     dtype = cell.dtype
@@ -333,7 +334,7 @@ def import_preview_payload(source, total, diagnostics, warnings, *, field_offset
     for index in range(page.height):
         row, truncated = {}, {}
         for column in fields:
-            value, flag = import_preview_cell(column.slice(index, 1))
+            value, flag = bounded_preview_cell(column.slice(index, 1))
             row[column.name] = value
             if flag is not None:
                 truncated[column.name] = flag
@@ -342,7 +343,7 @@ def import_preview_payload(source, total, diagnostics, warnings, *, field_offset
         span = spans[index] if spans else None
         if source_sample is not None:
             for name, value in original_rows[index].items():
-                original[name], flag = import_preview_cell(pl.Series([value]))
+                original[name], flag = bounded_preview_cell(pl.Series([value]))
                 if flag is not None:
                     source_flags[name] = flag
             size += preview_json_size([original, source_flags, span]) + 3
@@ -1125,6 +1126,14 @@ def create_app(root: Path | None = None):
                                         filters, options.get("sort"), options.get("descending") is True,
                                         fields=fields, revision=revision))
 
+    @app.get("/api/datasets/{identifier}/previous-cell")
+    def previous_cell(identifier: str, revision: int = Query(ge=0), row: int = Query(ge=0), field: str = Query()):
+        state, cell = workspace.previous_cell(identifier, revision, row, field)
+        if state != "available":
+            return {"state": state}
+        value, clipping = bounded_preview_cell(cell)
+        return {"state": state, "value": value, "clipping": clipping}
+
     @app.get("/api/datasets/{identifier}/history")
     def history(identifier: str):
         return workspace.history(identifier)
@@ -1660,7 +1669,8 @@ def create_app(root: Path | None = None):
             if workspace_restoring.is_set():
                 raise StaleRevision("Workspace restore is in progress. Retry after it completes.")
             verify_preview()
-            active = sum(task["state"] in {"queued", "running", "committing"} for task in pipeline_jobs.values())
+            active = sum(task["kind"] != "conversion" and task["state"] in {"queued", "running", "committing"}
+                         for task in pipeline_jobs.values())
             if active >= 2:
                 raise HTTPException(status_code=429, detail="Two workspace tasks are already running. Retry when one finishes.")
             finished = [key for key, task in pipeline_jobs.items() if task["state"] in {"succeeded", "failed", "cancelled"}]
@@ -1800,6 +1810,7 @@ def create_app(root: Path | None = None):
                     'output_rows': output.get('rows'),
                     'can_download_delivery': task['kind'] == 'pipeline' and task['state'] == 'succeeded'
                     and 'delivery_context' in result,
+                    'conversion_filename': (result.get('conversion_receipt') or {}).get('filename'),
                 })
         return receipts
 
@@ -1905,7 +1916,7 @@ def create_app(root: Path | None = None):
             frame = frame.select(fields)
         return json_data(conversion_info(frame, format) | {"preview": sample(frame, limit=5)})
 
-    def conversion_sources(settings, ids, cancel_event=None):
+    def conversion_input_revisions(settings, ids):
         requested = settings.get("input_versions")
         if requested is None:
             versions = [{"id": identifier, "revision": workspace.get(identifier)["revision"]} for identifier in ids]
@@ -1921,6 +1932,10 @@ def create_app(root: Path | None = None):
             by_id[item["id"]] = item["revision"]
         if set(by_id) != set(ids):
             raise ValueError("Input versions must match the selected datasets.")
+        return by_id
+
+    def conversion_sources(settings, ids, cancel_event=None):
+        by_id = conversion_input_revisions(settings, ids)
         mappings = settings.get('field_mappings') or {}
         if not isinstance(mappings, dict) or set(mappings) - set(ids):
             raise ValueError('Field mappings must reference selected datasets.')
@@ -2020,7 +2035,7 @@ def create_app(root: Path | None = None):
     @app.post("/api/convert")
     async def convert(request: Request, settings: dict = Body(...)):
         ids = settings.get("ids")
-        if not isinstance(ids, list) or not 1 <= len(ids) <= 30:
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 30 or not all(isinstance(identifier, str) for identifier in ids):
             raise ValueError("Select 1–30 datasets.")
         if len(set(ids)) != len(ids):
             raise ValueError("Select each dataset only once.")
@@ -2031,12 +2046,56 @@ def create_app(root: Path | None = None):
         if operation_id is not None and (not isinstance(operation_id, str) or len(operation_id) != 32 or any(char not in '0123456789abcdef' for char in operation_id)):
             raise ValueError('Invalid conversion operation ID.')
 
+        job = None
+        cancel_event = Event()
+        if operation_id:
+            with pipeline_jobs_lock, conversion_progress_lock:
+                if operation_id in conversion_progress:
+                    raise StaleRevision('This conversion operation is already running.')
+                if delivery == "download":
+                    if workspace_restoring.is_set():
+                        raise StaleRevision("Workspace restore is in progress. Retry after it completes.")
+                    if operation_id in pipeline_jobs or workspace.pipeline_task(operation_id) is not None:
+                        raise StaleRevision("This conversion operation ID was already used. Check workspace task history.")
+                    selected = conversion_input_revisions(settings, ids)
+                    primary = ids[0]
+                    _, inputs = workspace.snapshot_inputs(primary, selected[primary], ids[1:], load_frames=False,
+                                                         additional_revisions=selected)
+                    job = {
+                        "id": operation_id, "kind": "conversion", "state": "running", "progress": 0,
+                        "phase": "loading inputs", "created_at": time(), "result": None, "error": None,
+                        "input_versions": list(inputs.values()), "dataset": primary, "revision": selected[primary],
+                        "finished_at": None, "cancel_event": cancel_event,
+                    }
+                    settings = settings | {"input_versions": [{"id": item, "revision": selected[item]} for item in ids]}
+                    persist_pipeline_job(job)
+                    pipeline_jobs[operation_id] = job
+                conversion_progress[operation_id] = {'phase': 'loading', 'completed': 0, 'total': 0, 'cancel_event': cancel_event}
+
+        def finish_conversion(state, phase, *, receipt=None, error=None):
+            if job is not None:
+                with pipeline_jobs_lock:
+                    job.update(state=state, phase=phase, error=error, finished_at=time(),
+                               result={"conversion_receipt": receipt} if receipt is not None else None)
+                    if state == "succeeded":
+                        job["progress"] = 100
+                    persist_pipeline_job(job)
+
         def report(phase, completed=0, total=0):
             if operation_id:
                 with conversion_progress_lock:
                     entry = conversion_progress.get(operation_id)
                     if entry is not None and not entry['cancel_event'].is_set():
                         entry.update(phase=phase, completed=completed, total=total)
+            if job is not None:
+                labels = {'loading': 'loading inputs', 'merging': 'merging inputs',
+                          'writing': 'writing conversion files', 'packing': 'packing conversion files'}
+                with pipeline_jobs_lock:
+                    if not cancel_event.is_set():
+                        job["phase"] = labels[phase]
+                        if total:
+                            base, length = (75, 24) if phase == 'packing' else (10, 65)
+                            job["progress"] = base + int(length * completed / total)
 
         def convert_files(*, cancel_event):
             report('loading')
@@ -2059,12 +2118,6 @@ def create_app(root: Path | None = None):
                 'files': files,
             }
 
-        cancel_event = Event()
-        if operation_id:
-            with conversion_progress_lock:
-                if operation_id in conversion_progress:
-                    raise StaleRevision('This conversion operation is already running.')
-                conversion_progress[operation_id] = {'phase': 'loading', 'completed': 0, 'total': 0, 'cancel_event': cancel_event}
         reservation = None
         handed_off = False
         try:
@@ -2074,31 +2127,45 @@ def create_app(root: Path | None = None):
                     slot_error='Two conversion tasks are already running. Retry when one finishes.', cancel_event=cancel_event)
             except InterruptedError:
                 if cancel_event.is_set():
+                    finish_conversion("cancelled", "cancelled")
                     return JSONResponse({'detail': 'Conversion cancelled.'}, status_code=409)
                 raise
-            with conversion_progress_lock:
+            with pipeline_jobs_lock, conversion_progress_lock:
                 if result is not None and cancel_event.is_set():
+                    finish_conversion("cancelled", "cancelled")
                     return JSONResponse({'detail': 'Conversion cancelled.'}, status_code=409)
                 if operation_id:
                     conversion_progress.pop(operation_id, None)
+                if result is not None and job is not None:
+                    job.update(state="committing", phase="saving conversion receipt")
             if result is None:
+                finish_conversion("cancelled", "cancelled", error="The browser disconnected before the conversion completed.")
                 return Response(status_code=499)
             path, manifest = result
             conversion_downloads.set_output(reservation, path)
             if delivery == "download":
-                receipt = {"download_token": reservation, "filename": path.name, "bytes": path.stat().st_size, "manifest": manifest}
+                receipt = {"filename": path.name, "bytes": path.stat().st_size, "manifest": manifest}
                 conversion_downloads.publish(reservation)
+                finish_conversion("succeeded", "conversion files prepared", receipt=receipt)
                 handed_off = True
-                return receipt
+                return receipt | {"download_token": reservation}
             response = conversion_downloads.response(reservation, ready_only=False)
             handed_off = True
             return response
+        except asyncio.CancelledError:
+            finish_conversion("cancelled", "cancelled", error="The browser disconnected before the conversion completed.")
+            raise
+        except Exception as error:
+            finish_conversion("failed", "failed", error=str(error.detail) if isinstance(error, HTTPException) else error_message(error))
+            raise
         finally:
             if reservation is not None and not handed_off:
                 conversion_downloads.discard(reservation)
             if operation_id:
-                with conversion_progress_lock:
+                with pipeline_jobs_lock, conversion_progress_lock:
                     conversion_progress.pop(operation_id, None)
+                    if job is not None:
+                        pipeline_jobs.pop(operation_id, None)
 
     @app.get("/api/convert/downloads/{token}")
     def download_conversion(token: str):
@@ -2118,7 +2185,8 @@ def create_app(root: Path | None = None):
             progress = conversion_progress.get(operation_id)
             if progress is None:
                 raise HTTPException(status_code=404, detail='Conversion progress is no longer available.')
-            return {key: progress[key] for key in ('phase', 'completed', 'total')}
+            return {'phase': 'cancelling' if progress['cancel_event'].is_set() else progress['phase'],
+                    'completed': progress['completed'], 'total': progress['total']}
 
     @app.post('/api/convert/{operation_id}/cancel')
     def cancel_conversion(operation_id: str):
@@ -2235,13 +2303,13 @@ def create_app(root: Path | None = None):
         with workspace.lock:
             if old_revision is None:
                 old_revision = workspace.get(old_id)['revision']
-            frames, _ = workspace.snapshot_inputs(
+            frames, versions = workspace.snapshot_inputs(
                 old_id, old_revision, [new_id], additional_revisions={new_id: options.get('new_revision')},
                 max_input_bytes=MAX_PROCESSING_BYTES, check_cancel=check_cancel,
                 limit_message='Comparison inputs exceed the processing size limit. Use smaller datasets.',
             )
         check_cancel()
-        return frames[old_id], frames[new_id]
+        return frames[old_id], frames[new_id], {"old": versions[old_id], "new": versions[new_id]}
 
     @app.post("/api/compare")
     async def compare(request: Request, options: dict = Body(...)):
@@ -2257,11 +2325,12 @@ def create_app(root: Path | None = None):
                 if monotonic() >= deadline:
                     raise TimeoutError('Comparison exceeded the 120-second limit. Use smaller datasets.')
 
-            old, new = comparison_inputs(options, check_cancel)
+            old, new, versions = comparison_inputs(options, check_cancel)
             result = diff(old, new, keys, options.get('offset', 0), options.get('limit', 100),
-                          options.get('numeric_tolerance', 0), change_type=options.get('change_type'), check_cancel=check_cancel)
+                          options.get('numeric_tolerance', 0), change_type=options.get('change_type'),
+                          filters=options.get('filters'), check_cancel=check_cancel)
             check_cancel()
-            return json_data(result)
+            return json_data(result | {"input_versions": versions})
 
         result = await run_cancelable(request, compute, slots=analysis_slots,
                                       slot_error='Two analysis or comparison tasks are already running. Retry when one finishes.')
@@ -2274,9 +2343,10 @@ def create_app(root: Path | None = None):
             raise ValueError("Choose at least one unique key.")
 
         def changes(check_cancel):
-            old, new = comparison_inputs(options, check_cancel)
+            old, new, _ = comparison_inputs(options, check_cancel)
             return iter_diff_changes(old, new, keys, options.get("numeric_tolerance", 0),
-                                     change_type=options.get("change_type"), check_cancel=check_cancel)
+                                     change_type=options.get("change_type"), filters=options.get('filters'),
+                                     check_cancel=check_cancel)
 
         return await export_jsonl(request, options, "dataset-differences.jsonl", changes, json_data)
 

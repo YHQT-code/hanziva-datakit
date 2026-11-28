@@ -73,15 +73,18 @@ export default function DeliveryVerificationDialog({lang, onClose}: {lang: Lang;
     </div></header>
     <form onSubmit={event => void verify(event)}>
       <div className="dialog-body delivery-verification-body">
-        <label>{t('Delivery file', '交付文件')}<input type="file" accept=".zip,application/zip" disabled={busy}
+        <label>{t('Delivery file', '交付文件')}<input type="file" accept=".zip,application/zip" disabled={busy} aria-label={t('Delivery file', '交付文件')}
           onChange={event => {setFile(event.currentTarget.files?.[0]); setResult(undefined); setError('')}}/></label>
         <label>{t('Expected output SHA-256 (optional)', '预期结果 SHA-256（选填）')}
           <input type="text" value={expected} disabled={busy} spellCheck={false}
             onChange={event => {setExpected(event.target.value); setResult(undefined); setError('')}}/></label>
-        {busy && <p role="status">{t('Verifying delivery…', '正在核验交付…')}</p>}
+        <p role="status" aria-atomic="true" className={busy || result ? undefined : 'visually-hidden'}>
+          {busy ? t('Verifying delivery…', '正在核验交付…') : result && <>
+            <strong>{t('Delivery verified', '交付核验通过')}</strong> · {result.checks.rows.toLocaleString()} {t('rows', '行')}
+          </>}
+        </p>
         {error && <p role="alert" className="error-banner">{error}</p>}
         {result && <section className="task-receipt-body" aria-label={t('Verification result', '核验结果')}>
-          <p role="status"><strong>{t('Delivery verified', '交付核验通过')}</strong> · {result.checks.rows.toLocaleString()} {t('rows', '行')}</p>
           <p>{result.checks.expected_sha256_matched ? t('The output matches the supplied SHA-256.', '实际结果与提供的 SHA-256 一致。')
             : t('The output SHA-256 matches the manifest.', '实际结果的 SHA-256 与清单一致。')}</p>
           <code>{result.checks.sha256}</code>
@@ -105,7 +108,7 @@ export default function DeliveryVerificationDialog({lang, onClose}: {lang: Lang;
         </section>}
       </div>
       <footer><button type="button" onClick={close}>{busy ? t('Cancel', '取消') : t('Close', '关闭')}</button>
-        <button className="primary" type="submit" disabled={!file || busy}>{t('Verify', '核验')}</button></footer>
+        <button className="primary" type="submit" disabled={!file} aria-disabled={busy}>{t('Verify', '核验')}</button></footer>
     </form>
   </dialog>
 }

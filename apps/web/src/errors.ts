@@ -1,6 +1,11 @@
 import type { Lang } from './client'
 
 const known: Record<string, string> = {
+  'Provide up to 20 comparison filters.': '最多可使用 20 个对比筛选条件。',
+  'Each comparison filter needs a field and an operator.': '每个对比筛选都需要字段和运算符。',
+  'Comparison filter fields must have the same name and type in both datasets.': '对比筛选字段在两个数据集中的名称和类型必须相同。',
+  'Provide a scalar value for the comparison filter.': '请为对比筛选输入文本、数值或布尔值。',
+  'A comparison filter value is incompatible with its field type.': '对比筛选的值与字段类型不兼容。',
   'Cleaning settings changed after preview. Preview the operation again before applying it.': '清洗设置在预览后发生变化，请重新预览后再应用。',
   'Pipeline settings changed after preview. Preview the pipeline again before applying it.': '流水线设置在预览后发生变化，请重新预览后再应用。',
   'Conversion settings or inputs changed after preview. Preview again before exporting.': '转换设置或输入在预览后发生变化，请重新预览后再导出。',
@@ -101,6 +106,9 @@ const known: Record<string, string> = {
   'Source records could not be matched to the preview.': '源记录无法与解析预览对齐。',
   'Delivery ZIP exceeds the export size limit.': '交付 ZIP 超过导出大小上限。',
   'Conversion cancelled.': '转换已取消。',
+  'This conversion operation ID was already used. Check workspace task history.': '此转换任务 ID 已使用，请查看工作区任务历史。',
+  'The browser disconnected before the conversion completed.': '转换完成前浏览器已断开。',
+  'The service stopped before the conversion completed. Preview and export it again.': '转换完成前服务已停止，请重新预览并导出。',
   'Rows per file must be a positive integer.': '每个文件的行数必须是正整数。',
   'Choose a larger split size to create at most 500 files.': '请增大分片行数，使输出文件不超过 500 个。',
   'The file has no readable rows': '文件中没有可读取的记录。',

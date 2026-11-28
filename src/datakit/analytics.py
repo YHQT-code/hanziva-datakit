@@ -15,6 +15,7 @@ import polars.selectors as cs
 
 from .decimal_values import fits_decimal_38
 from .limits import MAX_PROCESSING_BYTES, ProcessingLimit
+from .row_filters import filter_expression
 from .temporal_values import present_temporals
 
 DIMENSIONS = ("completeness", "uniqueness", "type_validity", "format_consistency", "business_rules")
@@ -790,7 +791,7 @@ class ComparisonKeyError(ValueError):
         self.diagnostic = {"kind": kind, "column": column, **details}
 
 
-def _keys(frame: pl.DataFrame, keys: list[str], side: str, check_cancel=None) -> dict[tuple[Any, ...], int]:
+def _keys(frame: pl.DataFrame, keys: list[str], side: str, check_cancel=None, source_rows=None) -> dict[tuple[Any, ...], int]:
     label = "Original" if side == 'old' else "Updated"
     index: dict[tuple[Any, ...], int] = {}
     for position, values in enumerate(_comparison_frame(frame.select(cs.by_name(*keys))).iter_rows()):
@@ -798,12 +799,16 @@ def _keys(frame: pl.DataFrame, keys: list[str], side: str, check_cancel=None) ->
             check_cancel()
         for column, value in zip(keys, values, strict=True):
             if value is None or isinstance(value, str) and not value.strip() or isinstance(value, float) and not math.isfinite(value):
-                raise ComparisonKeyError(f"{label} dataset contains a missing or non-finite key at row {position + 1}",
-                                         'missing_key', column, side=side, row=position)
+                row = source_rows[position] if source_rows is not None else position
+                raise ComparisonKeyError(f"{label} dataset contains a missing or non-finite key at row {row + 1}",
+                                         'missing_key', column, side=side, row=row)
         key = tuple(_stable(value) for value in values)
         if key in index:
-            raise ComparisonKeyError(f"{label} dataset contains a duplicate key at row {position + 1}",
-                                     'duplicate_key', keys[0], side=side, row=position, first_row=index[key])
+            first = index[key]
+            row = source_rows[position] if source_rows is not None else position
+            first_row = source_rows[first] if source_rows is not None else first
+            raise ComparisonKeyError(f"{label} dataset contains a duplicate key at row {row + 1}",
+                                     'duplicate_key', keys[0], side=side, row=row, first_row=first_row)
         index[key] = position
     return index
 
@@ -838,7 +843,52 @@ def _numeric_differences(old: pl.DataFrame, new: pl.DataFrame, common: list[str]
             yield {"column": column, "before": before, "after": after, "delta": delta}
 
 
-def _diff_context(old: pl.DataFrame, new: pl.DataFrame, keys: list[str], check_cancel=None):
+def _filter_comparison_inputs(old, new, filters, check_cancel):
+    if filters is None:
+        filters = []
+    if not isinstance(filters, list) or len(filters) > 20:
+        raise ValueError("Provide up to 20 comparison filters.")
+    if not filters:
+        return old, new, (None, None), filters
+    conditions = []
+    old_schema, new_schema = old.schema, new.schema
+    optional_value = {"null", "not_null", "empty", "not_empty", "whitespace"}
+    operators = optional_value | {"eq", "ne", "gt", "gte", "lt", "lte", "contains"}
+    for condition in filters:
+        if not isinstance(condition, dict):
+            raise ValueError("Each comparison filter needs a field and an operator.")
+        name, op, value = condition.get("column"), condition.get("op"), condition.get("value")
+        if not isinstance(name, str) or not isinstance(op, str) or op not in operators:
+            raise ValueError("Each comparison filter needs a field and an operator.")
+        if name not in old_schema or name not in new_schema or old_schema[name] != new_schema[name]:
+            raise ValueError("Comparison filter fields must have the same name and type in both datasets.")
+        if op not in optional_value and (type(value) not in {str, int, float, bool}
+                                          or (isinstance(value, float) and not math.isfinite(value))):
+            raise ValueError("Provide a scalar value for the comparison filter.")
+        conditions.append({"column": name, "op": op, **({"value": value} if op not in optional_value else {})})
+    predicates = [filter_expression(old_schema, condition["column"], condition["op"], condition.get("value"))
+                  for condition in conditions]
+
+    def apply(frame):
+        if check_cancel is not None:
+            check_cancel()
+        marker = "__datakit_comparison_row"
+        while marker in frame:
+            marker += "_"
+        try:
+            scoped = frame.with_row_index(marker).filter(*predicates)
+        except pl.exceptions.PolarsError as error:
+            raise ValueError("A comparison filter value is incompatible with its field type.") from error
+        if check_cancel is not None:
+            check_cancel()
+        return scoped.drop(marker), scoped[marker]
+
+    left, left_rows = apply(old)
+    right, right_rows = apply(new)
+    return left, right, (left_rows, right_rows), conditions
+
+
+def _diff_context(old: pl.DataFrame, new: pl.DataFrame, keys: list[str], check_cancel=None, source_rows=(None, None)):
     if not isinstance(keys, list) or not keys or not all(isinstance(key, str) for key in keys):
         raise ValueError("Select one or more comparison keys")
     if len(keys) != len(set(keys)):
@@ -853,8 +903,8 @@ def _diff_context(old: pl.DataFrame, new: pl.DataFrame, keys: list[str], check_c
                 "Convert both key fields to the same type before comparing.",
                 'type_mismatch', name, old_type=str(old_schema[name]), new_type=str(new_schema[name]),
             )
-    previous = _keys(old, keys, 'old', check_cancel)
-    current = _keys(new, keys, 'new', check_cancel)
+    previous = _keys(old, keys, 'old', check_cancel, source_rows[0])
+    current = _keys(new, keys, 'new', check_cancel, source_rows[1])
     common = [name for name in old_schema if name in new_schema]
     schema = {
         "added": [name for name in new_schema if name not in old_schema],
@@ -975,18 +1025,21 @@ def validate_change_type(value):
 
 def iter_diff_changes(old: pl.DataFrame, new: pl.DataFrame, keys: list[str],
                       tolerance: int | float | Decimal | str = 0, *,
-                      change_type: str | None = None, check_cancel=None) -> Iterator[dict[str, Any]]:
+                      change_type: str | None = None, filters: list[dict] | None = None,
+                      check_cancel=None) -> Iterator[dict[str, Any]]:
     """Stream all row-level differences for a complete machine-readable export."""
     tolerance = validate_numeric_tolerance(tolerance)
-    previous, current, _, _, compared = _diff_context(old, new, keys, check_cancel)
     selected = validate_change_type(change_type)
+    old, new, source_rows, _ = _filter_comparison_inputs(old, new, filters, check_cancel)
+    previous, current, _, _, compared = _diff_context(old, new, keys, check_cancel, source_rows)
     changes = _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel)
     return (change for change in changes if selected is None or change['type'] == selected)
 
 
 def diff(
     old: pl.DataFrame, new: pl.DataFrame, keys: list[str], offset: int = 0, limit: int = 200,
-    tolerance: int | float | Decimal | str = 0, *, change_type: str | None = None, check_cancel=None,
+    tolerance: int | float | Decimal | str = 0, *, change_type: str | None = None,
+    filters: list[dict] | None = None, check_cancel=None,
 ) -> dict[str, Any]:
     """Compare unique-key rows and return a bounded page of row-level changes."""
     if type(offset) is not int or offset < 0:
@@ -996,7 +1049,9 @@ def diff(
     original_tolerance = tolerance
     tolerance = validate_numeric_tolerance(tolerance)
     selected = validate_change_type(change_type)
-    previous, current, common, schema, compared = _diff_context(old, new, keys, check_cancel)
+    old_count, new_count = old.height, new.height
+    old, new, source_rows, filters = _filter_comparison_inputs(old, new, filters, check_cancel)
+    previous, current, common, schema, compared = _diff_context(old, new, keys, check_cancel, source_rows)
     counts = dict.fromkeys(("added", "removed", "modified"), 0)
     changes = []
     total = 0
@@ -1012,6 +1067,9 @@ def diff(
         "changes_offset": offset, "changes_limit": limit, "changes_total": total,
         "changes_truncated": total > len(changes),
         "all_changes_total": sum(counts.values()), "change_type": selected,
+        "scope": {"filters": filters,
+                  "old": {"source_rows": old_count, "matched_rows": old.height},
+                  "new": {"source_rows": new_count, "matched_rows": new.height}},
         "numeric_tolerance": original_tolerance if type(original_tolerance) in {int, float} else str(tolerance),
         "statistics": list(_numeric_differences(old, new, common, check_cancel)),
     }

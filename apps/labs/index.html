@@ -90,6 +90,20 @@ datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</cod
         </div>
         <pre><code>datakit diff reconciliation_previous.csv reconciliation_current.csv --key order_id --column-type order_id=text --column-type amount=decimal --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
         <p>按 JSONL 中的 <code>type</code> 字段计数，应得到新增 00125、删除 00123、修改 00124 各一条。00122 的变动为 1 美分，在容差内。</p>
+        <h3>加入客户明细并核验交付包</h3>
+        <p>将下面四个文件保存到同一个目录。流水线保留样例中业务确认的末条订单，按客户编号关联 Excel 工作表，并在输出前检查订单号唯一、客户已匹配、金额非负等规则。</p>
+        <div class="actions">
+          <a class="touch" href="monthly_orders_previous.csv" download>上月订单（含客户编号）</a>
+          <a class="touch" href="monthly_orders_current.csv" download>本月订单（含重复记录）</a>
+          <a class="touch" href="monthly_customers.xlsx" download>客户表 XLSX</a>
+          <a class="touch" href="monthly_reconciliation.pipeline.json" download>流水线 JSON</a>
+        </div>
+        <pre><code>datakit run monthly_reconciliation.pipeline.json --input monthly_orders_previous.csv --output previous.parquet
+datakit run monthly_reconciliation.pipeline.json --delivery current.zip
+datakit verify-delivery current.zip
+python -m zipfile -e current.zip current-delivery
+datakit diff previous.parquet current-delivery/data/result.parquet --key order_id --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
+        <p>本月交付包应包含 4 行，仍有新增、删除、修改各一条。把流水线副本的 <code>selection</code> 改为 <code>Duplicate keys</code> 后运行，重复客户编号会使质量分低于 100 分门槛并阻止交付。</p>
       </details>
     </section>
 

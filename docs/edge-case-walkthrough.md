@@ -37,6 +37,8 @@ datakit run examples/import_edge_cases.pipeline.json --output ./import-edge-case
 
 Both previews show seven rows and a score of 98.37 against the minimum of 90. Order `00125` has amount `0.25` and date `2026-11-03`. In the resulting Parquet file, order `00126` still has the exact amount `99999999999999999999.99` and an empty description. Order `00124` still has a null description. The original CSV remains available for another import.
 
+In **Data browser**, select the corrected amount or date of order `00125`. In **Field review**, choose **View previous snapshot value** to see the parsed null alongside the corrected value without undoing the work. Use the import preview to see the literal source value. The snapshot comparison is available for edits and other supported cell updates that preserve row and field identity. Operations such as deduplication and joins require a comparison by key.
+
 For delivery with a verification manifest, use `datakit run examples/import_edge_cases.pipeline.json --delivery orders-delivery.zip`, or choose **Download delivery ZIP** after applying the pipeline. The ZIP contains the data file and `manifest.json` with row counts, input identity, template and quality-rule digests, and the SHA-256 of the data file.
 
 The recipient can open **Verify delivery ZIP** in the workspace menu or run `datakit verify-delivery orders-delivery.zip`. Verify that the Parquet result reports seven rows and that its saved field types and SHA-256 match the manifest. If the sender provided an output SHA-256 separately, enter it in the dialog or use `--expected-output-sha256`. The source identifiers and rule digests shown in the manifest describe the run that produced the package.
@@ -79,6 +81,8 @@ datakit run examples/import_edge_cases.pipeline.json --output ./import-edge-case
 ```
 
 两边预览均为 7 行，质量分 98.37，通过 90 分门槛。订单 `00125` 的金额变为 `0.25`，日期为 `2026-11-03`。导出的 Parquet 中，订单 `00126` 仍保留精确金额 `99999999999999999999.99` 和空字符串描述，`00124` 的描述仍为空值。原始 CSV 可用于再次导入。
+
+在**数据浏览**中选中订单 `00125` 修正后的金额或日期，再在**字段核对**中点**查看上个快照的值**，可并列查看解析后的空值和修正值，无需撤销。文件中的原始文本可在导入预览中查看。快照核对适用于保留行和字段对应关系的编辑和部分清洗操作。去重和关联前后的记录请按键比较。
 
 需要交付清单时，可运行 `datakit run examples/import_edge_cases.pipeline.json --delivery orders-delivery.zip`，也可应用流水线后选择**下载交付 ZIP**。ZIP 同时包含输出文件和 `manifest.json`，列明行数、输入标识、模板与质量规则摘要及输出文件 SHA-256。
 

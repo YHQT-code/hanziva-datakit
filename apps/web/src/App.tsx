@@ -5,7 +5,8 @@ import {
   History as HistoryIcon, Layers3, LoaderCircle, Menu, Moon, PanelRight, Plus, Redo2, ShieldCheck,
   Sparkles, Sun, Table2, Trash2, Undo2, Upload, Workflow, X,
 } from 'lucide-react'
-import Browser, { typeMark } from './Browser'
+import Browser, { typeMark, type CellReview } from './Browser'
+import CellReviewPanel from './CellReviewPanel'
 import DeliveryVerificationDialog from './DeliveryVerificationDialog'
 import HistoryCleanupDialog from './HistoryCleanupDialog'
 import ImportDialog, { readImportDraft } from './ImportDialog'
@@ -44,7 +45,7 @@ function writeLocal(key: string, value: string) {
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => readLocal('datakit.locale') === 'zh' ? 'zh' : 'en')
-  const [theme, setTheme] = useState(() => readLocal('datakit.theme') === 'light' ? 'light' : 'dark')
+  const [theme, setTheme] = useState(() => readLocal('datakit.theme') === 'dark' ? 'dark' : 'light')
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0)
@@ -61,6 +62,7 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<'fields' | 'history'>('fields')
   const [expanded, setExpanded] = useState(true)
   const [selected, setSelected] = useState('')
+  const [cellReview, setCellReview] = useState<CellReview>()
   const [hidden, setHidden] = useState<string[]>([])
   const [pinned, setPinned] = useState<string[]>([])
   const [preferencesDataset, setPreferencesDataset] = useState('')
@@ -113,6 +115,8 @@ export default function App() {
   const activeField = fields.find(item => item.name === profileField)
   const hiddenNames = useMemo(() => new Set(hidden), [hidden])
   const inspectorOpen = view === 'browser' && Boolean(dataset) && inspector
+  const reviewedCell = inspectorOpen && inspectorTab === 'fields' && cellReview &&
+    cellReview.dataset === dataset?.id && cellReview.revision === dataset.revision ? cellReview : undefined
 
   const refresh = useCallback(async () => {
     setBusy(true)
@@ -539,7 +543,8 @@ export default function App() {
             <Browser key={dataset.id + ':' + workspaceEpoch} dataset={dataset} lang={lang} hidden={hidden} pinned={pinned} selected={selected || dataset.columns[0]?.name}
               target={rowTarget?.dataset === dataset.id ? rowTarget : undefined} filterTarget={fieldFilterTarget}
               inspectorId={inspectorOpen ? inspectorId : undefined}
-              onDataset={update} onNotice={setNotice} onSelect={setSelected} onColumns={trigger => openInspector(trigger, 'fields')}/>
+              onDataset={update} onNotice={setNotice} onSelect={setSelected} onReview={setCellReview}
+              onColumns={trigger => openInspector(trigger, 'fields')}/>
           </section>
         </> : <div className="tool-workspace"><div className="tool-heading"><div className="dataset-icon"><ToolIcon size={24}/></div>
           <div><h1 tabIndex={-1}>{label}</h1><p><FileSpreadsheet size={13}/>{dataset.name}</p></div></div>
@@ -549,7 +554,7 @@ export default function App() {
 
       {dataset && inspectorOpen && <aside id={inspectorId} className="inspector" aria-labelledby={inspectorTitle}
         onKeyDown={event => {if (event.key === 'Escape' && !event.defaultPrevented) {event.preventDefault(); closeInspector()}}}>
-        <div className="inspector-head"><div id={inspectorTitle}><PanelRight size={16} aria-hidden="true"/>{t('Inspector', '检查器')}</div>
+        <div className="inspector-head"><div id={inspectorTitle}><PanelRight size={16} aria-hidden="true"/>{t('Field review', '字段核对')}</div>
           <button ref={inspectorClose} className="icon-button" onClick={closeInspector} aria-label={t('Close inspector', '关闭检查器')}><X size={16}/></button></div>
         <div className="inspector-tabs">
           <button className={inspectorTab === 'fields' ? 'active' : ''} aria-pressed={inspectorTab === 'fields'} onClick={() => setInspectorTab('fields')}>{t('Fields', '字段')}</button>
@@ -557,6 +562,9 @@ export default function App() {
         </div>
         {inspectorError && <p className="inspector-error" role="alert">{localizeError(inspectorError, lang)} <button onClick={() => setInspectorRetry(value => value + 1)}>{t('Retry', '重试')}</button></p>}
         {inspectorTab === 'fields' ? <>
+          {reviewedCell && <CellReviewPanel
+            key={JSON.stringify([workspaceEpoch, reviewedCell.dataset, reviewedCell.revision, reviewedCell.row, reviewedCell.column])}
+            cell={reviewedCell} lang={lang}/>}
           <InspectorFields key={dataset.id + ':' + workspaceEpoch} columns={dataset.columns} lang={lang} hidden={hiddenNames}
             pinned={pinned} selected={profileField ?? ''} searchRef={inspectorSearch} onSelect={setSelected} onToggle={toggleField}
             onPin={name => setPinned(current => current.includes(name) ? current.filter(col => col !== name) : [...current, name])}/>

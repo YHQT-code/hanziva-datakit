@@ -10,9 +10,11 @@ import { wrapDialogTab } from './dialogKeyboard'
 type FilterItem = {column: string; op: string; value: string}
 type GridPosition = {row: number; column: string}
 type RowQuery = {revision: number; offset: number; limit: number; search: string; filters: FilterItem[]; sort?: string; descending?: boolean}
+export type CellReview = {dataset: string; revision: number; row: number; column: string; value: unknown}
 type Props = {
   dataset: Dataset; lang: Lang; hidden: string[]; pinned: string[]; selected: string;
   onDataset: (item: Dataset) => void; onColumns: (trigger: HTMLButtonElement) => void; onSelect: (name: string) => void;
+  onReview: (cell: CellReview | undefined) => void;
   inspectorId?: string;
   onNotice: (text: string) => void;
   target?: {row: number; column: string | null; revision: number};
@@ -42,7 +44,7 @@ export function typeMark(dtype: string) {
   return 'Aa'
 }
 
-export default function Browser({dataset, lang, hidden, pinned, selected, onColumns, inspectorId, onDataset, onSelect, onNotice, target, filterTarget}: Props) {
+export default function Browser({dataset, lang, hidden, pinned, selected, onColumns, inspectorId, onDataset, onSelect, onReview, onNotice, target, filterTarget}: Props) {
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
@@ -102,7 +104,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
     let gridWidth = ROW_NUMBER_WIDTH
     for (const column of columns) {
       starts.push(gridWidth)
-      gridWidth += Math.max(typeMark(column.dtype) === '#' ? 95 : 109, Math.min(216, column.name.length * 7 + 47))
+      gridWidth += Math.max(typeMark(column.dtype) === '#' ? 95 : 109, Math.min(216, column.name.length * 8 + 60))
       ends.push(gridWidth)
     }
     return {columns, pinnedCount: fixed.length, starts, ends, gridWidth}
@@ -154,6 +156,19 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
   const initialFields = useMemo(() => new Set(result?.columns.map(column => column.name)), [result])
   const extra = additional?.base === result ? additional : undefined
   const missingFields = useMemo(() => requestedFields.filter(field => !initialFields.has(field)), [initialFields, requestedFields])
+  const reviewColumn = columns[activeColumnIndex]?.name
+  const reviewRow = result?.indices[activeRow]
+  const reviewAvailable = reviewColumn !== undefined &&
+    (initialFields.has(reviewColumn) || extra?.fields.has(reviewColumn))
+  const reviewValue = reviewColumn === undefined ? undefined : initialFields.has(reviewColumn)
+    ? rows[activeRow]?.[reviewColumn] : extra?.rows[activeRow]?.[reviewColumn]
+  const currentRow = loaded?.query === query && !loading && activeRow >= 0 ? activeRow : -1
+  useEffect(() => {
+    onReview(currentRow >= 0 && reviewRow !== undefined && reviewColumn !== undefined && reviewAvailable
+      ? {dataset: id, revision, row: reviewRow + 1, column: reviewColumn, value: reviewValue}
+      : undefined)
+    return () => onReview(undefined)
+  }, [currentRow, id, onReview, revision, reviewAvailable, reviewColumn, reviewRow, reviewValue])
   const rangeExtractor = useCallback((range: Range) => {
     const indices = defaultRangeExtractor(range)
     if (activeRow < 0 || activeRow >= range.count || indices.includes(activeRow)) return indices
@@ -489,7 +504,9 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
         {rows.length ? <div className="virtual-rows" role="rowgroup" style={{height: virtualizer.getTotalSize()}}>
           {virtualizer.getVirtualItems().map(item => {
             const row = rows[item.index]
-            return <div className="grid-line data-row" role="row" aria-rowindex={shownOffset + item.index + 2} key={item.key}
+            const current = item.index === currentRow
+            return <div className={'grid-line data-row' + (current ? ' current' : '')} role="row"
+              aria-current={current || undefined} aria-rowindex={shownOffset + item.index + 2} key={item.key}
               style={{transform: 'translateY(' + (item.start - 37) + 'px)', height: item.size, gridTemplateColumns: grid}}>
               <div role="rowheader" aria-colindex={1} className="row-number sticky-col">{(shownOffset + item.index + 1).toLocaleString()}</div>
               {renderedColumns.map(({column, index, className, style}) => {
@@ -505,7 +522,8 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
                 return <div role="gridcell" aria-colindex={index + 2} key={column.name} title={cellText}
                   data-cell-index={item.index} data-cell-column-index={index} aria-busy={!available || undefined}
                   aria-label={t(`${column.name}, row ${shownOffset + item.index + 1}, value ${spokenValue}`, `${column.name}，第 ${shownOffset + item.index + 1} 行，值 ${spokenValue}`)}
-                  className={'data-cell' + className + (!available || value == null ? ' null' : emptyString ? ' empty-string' : '') + (/^(U?Int|Float|Decimal)/.test(column.dtype) ? ' numeric' : '')}
+                  className={'data-cell' + className + (!available || value == null ? ' null' : emptyString ? ' empty-string' : '') +
+                    (/^(U?Int|Float|Decimal)/.test(column.dtype) ? ' numeric' : '') + (/(^|_)id$/i.test(column.name) ? ' key-field' : '')}
                   style={style}
                   onFocus={() => rememberCell(item.index, column.name)} onClick={event => event.currentTarget.focus()}
                   onDoubleClick={() => openEdit(item.index, column, value)}

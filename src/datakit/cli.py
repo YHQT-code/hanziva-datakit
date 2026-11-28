@@ -294,21 +294,30 @@ def diff(old: Input, new: Input, key: Annotated[list[str], typer.Option("--key")
          limit: Annotated[int, typer.Option(min=1, max=1000)] = 200,
          tolerance: Annotated[str, typer.Option("--tolerance")] = "0",
          change_type: Annotated[str | None, typer.Option("--change-type", help="Filter added, removed or modified rows.")] = None,
+         filter_file: Annotated[Path | None, typer.Option("--filters", exists=True, dir_okay=False, readable=True,
+             help="Read shared source filters from a JSON array or a workbench comparison summary.")] = None,
          changes_output: Annotated[Path | None, typer.Option("--changes-output")] = None,
          all_text: bool = False,
          allow_invalid: bool = False,
          json_text_column: Annotated[list[str] | None, typer.Option('--json-text-column')] = None,
          column_type: Annotated[list[str] | None, typer.Option("--column-type", help="Lock a field type as FIELD=TYPE; repeat as needed.")] = None):
     """Compare datasets with an optional absolute numeric tolerance."""
+    filters = None
+    if filter_file is not None:
+        filters = json.loads(filter_file.read_text(encoding='utf-8-sig'), parse_float=str)
+        if isinstance(filters, dict) and isinstance(filters.get('scope'), dict):
+            filters = filters['scope'].get('filters')
+        if not isinstance(filters, list):
+            raise ValueError("Use a JSON filter array or a comparison summary containing scope.filters.")
     old_frame = read_cli_input(old, column_type=column_type, all_text=all_text, json_text_columns=json_text_column)
     new_frame = read_cli_input(new, column_type=column_type, all_text=all_text, json_text_columns=json_text_column)
-    result = compare_frames(old_frame, new_frame, key, offset, limit, tolerance, change_type=change_type)
+    result = compare_frames(old_frame, new_frame, key, offset, limit, tolerance, change_type=change_type, filters=filters)
     if changes_output:
         created = False
         try:
             with changes_output.open("x", encoding="utf-8", newline="\n") as target:
                 created = True
-                for change in iter_diff_changes(old_frame, new_frame, key, tolerance, change_type=change_type):
+                for change in iter_diff_changes(old_frame, new_frame, key, tolerance, change_type=change_type, filters=filters):
                     target.write(json.dumps(json_data(change), ensure_ascii=False, allow_nan=False) + "\n")
         except BaseException:
             if created:

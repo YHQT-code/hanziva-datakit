@@ -78,6 +78,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   align-items: end;
 }
+.comparison-filter { margin-block: 8px; }
 .tool-field {
   display: grid;
   gap: 6px;
@@ -131,14 +132,15 @@
 .tool-status button { margin-left: 7px; }
 .tool-error,
 .tool-warnings {
+  --message-accent: var(--red);
   color: var(--text);
-  background: color-mix(in srgb, #dc876d 12%, var(--panel));
-  border: 1px solid color-mix(in srgb, #dc876d 50%, var(--line));
+  background: color-mix(in srgb, var(--message-accent) 12%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--message-accent) 50%, var(--line));
   border-radius: 6px;
   padding: 8px 10px;
   overflow-wrap: anywhere;
 }
-.tool-warnings { padding-left: 25px; margin: 0; font-size: 12px; }
+.tool-warnings { --message-accent: var(--amber); padding-left: 25px; margin: 0; font-size: 12px; }
 .tool-empty-result { padding: 10px 0; }
 .tool-empty {
   display: grid;

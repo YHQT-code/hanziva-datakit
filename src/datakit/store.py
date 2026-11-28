@@ -3,7 +3,6 @@
 import errno
 import hashlib
 import json
-import operator as operators
 import os
 import re
 import sqlite3
@@ -12,8 +11,7 @@ import shutil
 import tempfile
 import zipfile
 from contextlib import ExitStack, closing, contextmanager, suppress
-from datetime import date, datetime, time, timezone
-from decimal import Decimal, InvalidOperation
+from datetime import datetime, timezone
 from pathlib import Path
 from posixpath import normpath
 from threading import RLock
@@ -25,11 +23,15 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .limits import ProcessingLimit, parquet_uncompressed_bytes
-from .temporal_values import duration_nanoseconds, present_temporals, temporal_nanoseconds
+from .row_filters import filter_expression, text_column
+from .temporal_values import present_temporals
 
 WORKSPACE_SCHEMA_VERSION = 4
 _SNAPSHOT_FILENAME = re.compile(r"[0-9a-f]{32}-[0-9a-f]{32}\.parquet")
 _PARTIAL_SNAPSHOT_FILENAME = re.compile(r"\.[0-9a-f]{32}-[0-9a-f]{32}\.parquet\.partial")
+_CELL_COMPARABLE_OPERATIONS = frozenset({
+    "edit", "fill_missing", "cast", "date", "trim", "upper", "lower", "strip_special", "replace", "mask",
+})
 
 
 class MissingDataset(ValueError):
@@ -250,6 +252,14 @@ class Workspace:
                 result, json.dumps(task["input_versions"], ensure_ascii=False),
                 task.get("kind", "pipeline"), task.get("request_key"),
             ))
+            if task.get("kind") == "conversion" and task["state"] in {"succeeded", "failed", "cancelled"}:
+                db.execute("""
+                    DELETE FROM pipeline_tasks WHERE id IN (
+                        SELECT id FROM pipeline_tasks
+                        WHERE kind='conversion' AND state IN ('succeeded','failed','cancelled')
+                        ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 100
+                    )
+                """)
 
     def pipeline_task(self, identifier):
         with self.db() as db:
@@ -299,7 +309,11 @@ class Workspace:
             else:
                 task["state"] = "failed"
                 task["phase"] = "interrupted"
-                task["error"] = "The service stopped before the task committed; the previous dataset revision is intact."
+                task["error"] = (
+                    "The service stopped before the conversion completed. Preview and export it again."
+                    if task["kind"] == "conversion" else
+                    "The service stopped before the task committed; the previous dataset revision is intact."
+                )
             self.save_pipeline_task(task)
         return len(rows)
 
@@ -666,6 +680,37 @@ class Workspace:
             rows = dict(zip(result.get_column(index), _page_values(result, index), strict=True))
             return {"columns": columns(selected), "rows": [rows[row] for row in indices], "indices": indices,
                     "total": metadata["rows"], "revision": metadata["revision"]}
+
+    def previous_cell(self, identifier, revision, index, field):
+        """Read one aligned cell from the preceding saved snapshot."""
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            if not 0 <= index < current["rows"]:
+                raise ValueError("The row index is outside the dataset.")
+            if not any(column["name"] == field for column in json.loads(current["fields"])):
+                raise ValueError("Select existing fields for the row page.")
+            if current["cursor"] == 0:
+                return "initial", None
+            step = json.loads(db.execute("SELECT step FROM versions WHERE dataset=? AND position=?",
+                                         (identifier, current["cursor"])).fetchone()["step"])
+            steps = step["steps"] if step["op"] == "pipeline" else [step]
+            if any(item["op"] not in _CELL_COMPARABLE_OPERATIONS for item in steps):
+                return "unaligned", None
+            previous = db.execute("SELECT path, rows FROM versions WHERE dataset=? AND position=?",
+                                  (identifier, current["cursor"] - 1)).fetchone()
+            if previous is None:
+                return "unavailable", None
+            if previous["rows"] != current["rows"]:
+                return "unaligned", None
+            try:
+                source, schema = self._snapshot_scan(self._existing_snapshot_path(previous["path"]))
+                if field not in schema:
+                    return "unaligned", None
+                value = source.select(cs.by_name(field)).slice(index, 1).collect(engine="streaming").get_column(field)
+            except (SnapshotUnavailable, OSError, pl.exceptions.PolarsError):
+                return "unavailable", None
+            return ("available", value) if len(value) == 1 else ("unavailable", None)
 
     def commit(self, identifier, revision, frame, step):
         obsolete = []
@@ -1175,98 +1220,6 @@ class Workspace:
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
-
-
-def _search_value(value):
-    if isinstance(value, pl.Series):
-        return json.dumps(value.to_list(), ensure_ascii=False, default=str)
-    return value.hex() if isinstance(value, bytes) else str(value)
-
-
-def text_column(name, dtype):
-    column = cs.by_name(name).as_expr()
-    if dtype.base_type() == pl.Struct:
-        return column.struct.json_encode()
-    if dtype.is_nested() or dtype == pl.Binary:
-        return column.map_elements(_search_value, return_dtype=pl.String)
-    return column.cast(pl.String, strict=False)
-
-
-def filter_expression(schema, name, operator, value=None):
-    if name not in schema:
-        raise ValueError("Select a valid filter column.")
-    col = cs.by_name(name).as_expr()
-    dtype = schema[name]
-    if operator == "null":
-        return col.is_null()
-    if operator == "not_null":
-        return col.is_not_null()
-    if operator in {'empty', 'not_empty', 'whitespace'}:
-        if dtype != pl.String:
-            raise ValueError('Empty-string filters require a text field.')
-        if operator == 'empty':
-            return col.eq('')
-        if operator == 'whitespace':
-            return col.ne('') & col.str.strip_chars().eq('')
-        return col.is_not_null() & col.ne('')
-    if operator == "contains":
-        return text_column(name, dtype).str.contains(str(value), literal=True)
-    comparisons = {
-        "eq": col.eq, "ne": col.ne, "gt": col.gt, "gte": col.ge, "lt": col.lt, "lte": col.le,
-    }
-    if operator not in comparisons or value is None:
-        raise ValueError("Select a valid filter operator and value.")
-    if isinstance(value, str) and dtype.base_type() == pl.Duration:
-        threshold = duration_nanoseconds(value)
-        left = col.cast(pl.Int128) * {'ns': 1, 'us': 1000, 'ms': 1_000_000}[dtype.time_unit]
-        compare = {'eq': left.eq, 'ne': left.ne, 'gt': left.gt, 'gte': left.ge, 'lt': left.lt, 'lte': left.le}[operator]
-        return compare(pl.lit(threshold, dtype=pl.Int128))
-    if isinstance(value, str) and (dtype == pl.Time or dtype.base_type() == pl.Datetime):
-        threshold = temporal_nanoseconds(value, dtype)
-        factor = 1 if dtype == pl.Time else {'ns': 1, 'us': 1000, 'ms': 1_000_000}[dtype.time_unit]
-        left = col.cast(pl.Int128) * factor
-        compare = {'eq': left.eq, 'ne': left.ne, 'gt': left.gt, 'gte': left.ge, 'lt': left.lt, 'lte': left.le}[operator]
-        return compare(pl.lit(threshold, dtype=pl.Int128))
-    if dtype.is_integer() or dtype.is_decimal():
-        text = str(value).strip()
-        if not re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?', text):
-            raise ValueError('Enter a finite number for the numeric filter.')
-        try:
-            threshold = Decimal(text)
-        except InvalidOperation as error:
-            raise ValueError('Enter a finite number for the numeric filter.') from error
-        if not threshold.is_finite():
-            raise ValueError('Enter a finite number for the numeric filter.')
-        bits = {pl.Int8: 8, pl.Int16: 16, pl.Int32: 32, pl.Int64: 64, pl.Int128: 128,
-                pl.UInt8: 8, pl.UInt16: 16, pl.UInt32: 32, pl.UInt64: 64}.get(dtype)
-        if bits:
-            minimum = -(2 ** (bits - 1)) if dtype.is_signed_integer() else 0
-            maximum = 2 ** (bits - 1) - 1 if dtype.is_signed_integer() else 2 ** bits - 1
-            if threshold == threshold.to_integral_value() and minimum <= threshold <= maximum:
-                value = int(threshold)
-            else:
-                bits = None
-        if not bits:
-            compare = {'eq': operators.eq, 'ne': operators.ne, 'gt': operators.gt,
-                       'gte': operators.ge, 'lt': operators.lt, 'lte': operators.le}[operator]
-            # Avoid rounding a threshold to the field scale or overflowing a
-            # widened Decimal. Only this precision-sensitive path needs Python.
-            return col.map_batches(
-                lambda series: series.map_elements(lambda item: compare(Decimal(item), threshold), return_dtype=pl.Boolean),
-                return_dtype=pl.Boolean, is_elementwise=True,
-            )
-    if isinstance(value, str):
-        if dtype == pl.Boolean:
-            booleans = {"true": True, "false": False, "1": True, "0": False}
-            if value.lower() not in booleans:
-                raise ValueError("Use true, false, 1 or 0 for Boolean fields.")
-            value = booleans[value.lower()]
-        elif dtype.base_type() in {pl.Date, pl.Datetime, pl.Time}:
-            parser = {pl.Date: date.fromisoformat, pl.Datetime: datetime.fromisoformat, pl.Time: time.fromisoformat}
-            value = parser[dtype.base_type()](value)
-    if dtype.is_nested() or dtype == pl.Binary:
-        raise ValueError("Use Contains or a null filter for nested and binary fields.")
-    return comparisons[operator](pl.lit(value).cast(dtype, strict=True))
 
 
 def _page_fields(schema, fields):

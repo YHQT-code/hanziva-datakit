@@ -1,0 +1,6 @@
+order_id,customer_id,amount,currency,status
+00121,0007,18.00,USD,paid
+00122,0042,20.01,USD,paid
+00124,0007,50.00,USD,pending
+00124,0007,50.01,USD,paid
+00125,0081,7.50,USD,paid

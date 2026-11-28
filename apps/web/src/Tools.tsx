@@ -41,6 +41,9 @@ export function pipelinePhase(phase: string, t: Msg) {
     'complete; recovered after restart': '已完成，重启后找回回执',
     'complete; task status could not be saved': '已完成，任务状态未能写入磁盘',
     interrupted: '已中断', cancelled: '已取消', failed: '失败', 'scheduling failed': '未能排入队列',
+    'merging inputs': '正在合并输入', 'writing conversion files': '正在写入转换文件',
+    'packing conversion files': '正在打包转换文件', 'saving conversion receipt': '正在保存转换回执',
+    'conversion files prepared': '转换文件已备好',
   }
   const step = phase.match(/^step (\d+)\/(\d+)( complete)?$/)
   if (step) return t(phase, `第 ${step[1]}/${step[2]} 步${step[3] ? '已完成' : '处理中'}`)
@@ -131,7 +134,7 @@ function saveFile(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function saveJSON(value: unknown, name: string) {
+export function saveJSON(value: unknown, name: string) {
   saveFile(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), name)
 }
 
@@ -1099,6 +1102,7 @@ type ConversionManifest = {
   input_versions: {id: string; name: string; revision: number}[]
   files: {name: string; rows: number; columns: number; bytes: number; sha256: string}[]
 }
+export type ConversionReceipt = {filename: string; bytes: number; manifest: ConversionManifest}
 
 function ConversionReadback({result, t}: {result: Results; t: Msg}) {
   const columns = useMemo(() => result.columns.map(column => typeof column === 'string'
@@ -1131,7 +1135,7 @@ function Convert({ dataset, datasets, t }: Context) {
   const [manifest, setManifest] = useState<NonNullable<ConversionPreview['files']>>([])
   const [archive, setArchive] = useState(false)
   const [checked, setChecked] = useState(false)
-  const [exported, setExported] = useState<{filename: string; bytes: number; manifest: ConversionManifest}>()
+  const [exported, setExported] = useState<ConversionReceipt>()
   const [conversionProgress, setConversionProgress] = useState<{phase: string; completed: number; total: number; confirmed?: boolean}>()
   const [cancelling, setCancelling] = useState(false)
   const [cancelNotice, setCancelNotice] = useState('')
@@ -1249,7 +1253,7 @@ function Convert({ dataset, datasets, t }: Context) {
           .then(progress => { if (polling && progress) setConversionProgress({...progress, confirmed: true}) }).catch(() => {}).finally(() => { pollBusy = false })
       }, 500)
       try {
-        const receipt = await api<{download_token: string; filename: string; bytes: number; manifest: ConversionManifest}>(
+        const receipt = await api<ConversionReceipt & {download_token: string}>(
           '/convert', signal, {...options, delivery: 'download'},
         )
         if (startPreparedDownload(receipt, '/convert/downloads', signal)) {
@@ -1381,7 +1385,27 @@ type Comparison = {
   changes: { type: string; key: unknown; before?: unknown; after?: unknown; fields?: { column: string; old: unknown; new: unknown }[] }[]
   changes_truncated: boolean
   statistics: unknown
+  scope: {filters: ComparisonFilter[]; old: ComparisonCounts; new: ComparisonCounts}
+  input_versions: Record<'old' | 'new', {name: string; id: string; revision: number}>
 }
+type ComparisonFilter = {column: string; op: string; value?: string}
+type ComparisonCounts = {source_rows: number; matched_rows: number}
+const comparisonValuelessOperators = new Set(['null', 'not_null', 'empty', 'not_empty', 'whitespace'])
+
+function comparisonOperators(t: Msg, dtype: string | undefined): Option[] {
+  const common: Option[] = [['contains', t('Contains', '包含')], ['null', t('Is null', '是空值')], ['not_null', t('Is not null', '不是空值')]]
+  if (dtype && /^(Struct|List|Array|Binary)/.test(dtype)) return common
+  const comparisons: Option[] = [
+    ['eq', t('Equals', '等于')], ['ne', t('Does not equal', '不等于')], ['gt', t('Greater than', '大于')],
+    ['gte', t('At least', '大于或等于')], ['lt', t('Less than', '小于')], ['lte', t('At most', '小于或等于')],
+  ]
+  const text: Option[] = dtype === 'String' ? [
+    ['empty', t('Is an empty string', '是空字符串')], ['not_empty', t('Is a nonempty string', '是非空字符串')],
+    ['whitespace', t('Whitespace only', '仅含空白')],
+  ] : []
+  return [...comparisons, ...common, ...text]
+}
+
 function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   const [oldId, setOldId] = useState(dataset.id)
   const [newId, setNewId] = useState(datasets.find(item => item.id !== dataset.id)?.id || '')
@@ -1389,6 +1413,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   const [keys, setKeys] = useState<string[]>(commonId ? [commonId] : [])
   const [numericTolerance, setNumericTolerance] = useState('0')
   const [changeType, setChangeType] = useState('')
+  const [filters, setFilters] = useState<ComparisonFilter[]>([])
   const [result, setResult] = useState<Comparison>()
   const [keyIssue, setKeyIssue] = useState<{signature: string; issue: ComparisonKeyIssue}>()
   const [offset, setOffset] = useState(0)
@@ -1403,10 +1428,21 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   }, [newData?.columns, oldData?.columns])
   const columnNames = useMemo(() => new Set(columns.map(column => column.name)), [columns])
   const used = keys.filter(key => columnNames.has(key))
+  const filterColumns = useMemo(() => {
+    const types = new Map(newData?.columns.map(column => [column.name, column.dtype]))
+    return columns.filter(column => types.get(column.name) === column.dtype)
+  }, [columns, newData?.columns])
+  const filterTypes = useMemo(() => new Map(filterColumns.map(column => [column.name, column.dtype])), [filterColumns])
+  const filterChoices: Option[] = filterColumns.map(column => [column.name, column.name])
+  const filtersReady = filters.every(filter => filterTypes.has(filter.column) &&
+    comparisonOperators(t, filterTypes.get(filter.column)).some(([op]) => op === filter.op) &&
+    (comparisonValuelessOperators.has(filter.op) || (filter.value !== undefined && filter.value !== '')))
 
   const comparisonInput = () => ({
     old_id: oldId, new_id: newId, old_revision: oldData?.revision, new_revision: newData?.revision,
     keys: used, numeric_tolerance: numericTolerance || '0', ...(changeType ? { change_type: changeType } : {}),
+    ...(filters.length ? { filters: filters.map(({column, op, value}) =>
+      comparisonValuelessOperators.has(op) ? { column, op } : { column, op, value }) } : {}),
   })
   const comparisonSignature = JSON.stringify(comparisonInput())
   const comparisonSignatureRef = useRef(comparisonSignature)
@@ -1435,7 +1471,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   const source = issue?.side === 'old' ? oldData : issue?.side === 'new' ? newData : undefined
 
   return <>
-    <Section title={t('Compare versions', '对比版本')} actions={<button className="primary" disabled={action.busy || !oldId || !newId || oldId === newId || !used.length} onClick={() => void compare()}><GitCompare size={15} />{t('Compare datasets', '对比数据集')}</button>}>
+    <Section title={t('Compare versions', '对比版本')} actions={<button className="primary" disabled={action.busy || !oldId || !newId || oldId === newId || !used.length || !filtersReady} onClick={() => void compare()}><GitCompare size={15} />{t('Compare datasets', '对比数据集')}</button>}>
       <div className="tool-form">
         <Field label={t('Original dataset', '原始数据集')}><Select options={choices} value={oldId} onChange={value => { setOldId(value); setOffset(0); setResult(undefined) }} /></Field>
         <Field label={t('New dataset', '新版数据集')}><Select options={choices} value={newId} onChange={value => { setNewId(value); setOffset(0); setResult(undefined) }} /></Field>
@@ -1443,6 +1479,33 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
       <p className="tool-caption">{t('Select one or more shared fields that uniquely identify each row.', '选择一个或多个能够唯一标识记录的共同字段。')}</p>
       <ColumnPicker columns={columns} value={used} onChange={value => { setKeys(value); setOffset(0); setResult(undefined) }} t={t} />
       <div className="tool-form"><Field label={t('Absolute numeric tolerance', '绝对数值容差')}><input type="number" min="0" step="any" value={numericTolerance} onChange={event => { setNumericTolerance(event.target.value); setOffset(0); setResult(undefined) }} /></Field></div>
+      <details className="tool-details">
+        <summary>{t('Filter source rows', '筛选源记录')}{filters.length ? ` (${filters.length})` : ''}</summary>
+        <p className="tool-caption">{t('Both inputs use every condition before comparing keys. A record that enters or leaves this scope appears as added or removed.', '两份输入先按全部条件筛选，再按键对比。记录进入或离开此范围时，会显示为新增或删除。')}</p>
+        {filters.map((filter, index) => {
+          const operators = comparisonOperators(t, filterTypes.get(filter.column))
+          function update(next: ComparisonFilter) {
+            setFilters(current => current.map((item, position) => position === index ? next : item))
+          }
+          return <div className="tool-form comparison-filter" key={index}>
+            <Field label={t('Field', '字段')}><Select value={filterTypes.has(filter.column) ? filter.column : ''} options={filterChoices}
+              placeholder={t('Choose a shared field', '选择共同字段')} onChange={column => {
+                const available = comparisonOperators(t, filterTypes.get(column))
+                update({column, op: available.some(([op]) => op === filter.op) ? filter.op : available[0][0], value: filter.value})
+              }}/></Field>
+            <Field label={t('Condition', '条件')}><Select value={operators.some(([op]) => op === filter.op) ? filter.op : ''} options={operators}
+              placeholder={t('Choose a condition', '选择条件')} onChange={op => update({...filter, op})}/></Field>
+            {!comparisonValuelessOperators.has(filter.op) && <Field label={t('Value', '值')}><input value={filter.value ?? ''} onChange={event => update({...filter, value: event.target.value})}/></Field>}
+            <button type="button" onClick={() => setFilters(current => current.filter((_, position) => position !== index))}><X size={14}/>{t('Remove filter', '移除筛选')}</button>
+          </div>
+        })}
+        <button type="button" disabled={!filterChoices.length || filters.length >= 20} onClick={() => {
+          const column = filterChoices[0][0]
+          const [op] = comparisonOperators(t, filterTypes.get(column))[0]
+          setFilters(current => [...current, {column, op, value: ''}])
+        }}><Plus size={14}/>{t('Add source filter', '添加源记录筛选')}</button>
+        {!filterChoices.length && <p className="tool-caption">{t('Source filters require a field with the same name and type in both datasets.', '源记录筛选要求两个数据集有名称和类型相同的字段。')}</p>}
+      </details>
       <Field label={t('Filter row changes', '筛选记录差异')}><Select value={changeType} onChange={value => { setChangeType(value); setOffset(0); setResult(undefined) }} placeholder={t('All changes', '全部差异')} options={[[ 'added', t('Added', '新增')], ['removed', t('Removed', '删除')], ['modified', t('Modified', '修改')]]} /></Field>
       <p className="tool-caption">{t('Differences no larger than this are treated as equal for numeric row fields. Zero means exact comparison; summary statistics remain exact.', '数值记录字段的差异小于或等于此值时按相同处理。0 表示精确比较；统计摘要仍按精确值计算。')}</p>
       <Status action={action} t={t} cancellable={reportExport.cancellable} onCancel={reportExport.cancel} />
@@ -1466,7 +1529,14 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
     </Section>}
     {result && comparedSignature !== comparisonSignature && <p className="tool-caption" role="status">{t('Inputs changed. Compare again before reviewing or exporting.', '输入已变化，请重新对比后再查看或导出。')}</p>}
     {result && comparedSignature === comparisonSignature && <>
-      <Section title={t('Comparison summary · all change types', '对比摘要 · 全部差异类型')} actions={<button onClick={() => saveJSON({ inputs: comparisonInput(), added: result.added, removed: result.removed, modified: result.modified, filtered_changes_total: result.changes_total, schema: result.schema, statistics: result.statistics }, 'dataset-comparison-summary.json')}><Download size={14} />{t('Summary JSON', '摘要 JSON')}</button>}>
+      <Section title={t('Comparison summary · all change types', '对比摘要 · 全部差异类型')} actions={<button onClick={() => saveJSON({ inputs: comparisonInput(), input_versions: result.input_versions, scope: result.scope, added: result.added, removed: result.removed, modified: result.modified, filtered_changes_total: result.changes_total, schema: result.schema, statistics: result.statistics }, 'dataset-comparison-summary.json')}><Download size={14} />{t('Summary JSON', '摘要 JSON')}</button>}>
+        {(['old', 'new'] as const).map(side => {
+          const source = result.input_versions[side]
+          const matched = result.scope[side].matched_rows.toLocaleString()
+          const total = result.scope[side].source_rows.toLocaleString()
+          const label = side === 'old' ? t('Original', '原始') : t('New', '新版')
+          return <p key={side} className="tool-caption">{label} · {source.name} · {t('Revision', '版本')} {source.revision} · {t(`${matched} of ${total} rows compared`, `对比 ${matched} / ${total} 行`)}</p>
+        })}
         <div className="tool-metrics">{[['added', t('Added', '新增')], ['removed', t('Removed', '删除')], ['modified', t('Modified', '修改')]].map(([key, label]) => <div key={key}><span>{label}</span><strong>{show(result[key as keyof Comparison])}</strong></div>)}</div>
       </Section>
       <Section title={t('Row changes', '记录差异')} actions={<>
@@ -1505,7 +1575,7 @@ function ChartView({ dataset, t }: Context) {
   const [y, setY] = useState(numeric[0]?.name || '')
   const [aggregate, setAggregate] = useState('count')
   const [title, setTitle] = useState('')
-  const [color, setColor] = useState('#43cad8')
+  const [color, setColor] = useState('#bc4e35')
   const [bins, setBins] = useState('12')
   const [filter, setFilter] = useState(emptyAnalysisFilter)
   const [chart, setChart] = useState<{

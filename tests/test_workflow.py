@@ -1658,22 +1658,28 @@ def test_conversion_cancel_waits_for_file_and_cleans_up(tmp_path, monkeypatch):
         dataset = payload(client.post(f"/api/uploads/{upload['token']}/commit", json={}))
         settings = {'ids': [dataset['id']], 'format': 'csv', 'split_rows': 1}
         preview = payload(client.post('/api/convert/preview', json=settings))
-        settings.update(input_versions=preview['input_versions'], preview_token=preview['preview_token'], operation_id='a' * 32)
+        task_id = 'a' * 32
+        settings.update(input_versions=preview['input_versions'], preview_token=preview['preview_token'],
+                        operation_id=task_id, delivery='download')
         monkeypatch.setattr(api_module, 'export_file', blocked_export)
         responses = []
         worker = Thread(target=lambda: responses.append(client.post('/api/convert', json=settings)))
         worker.start()
         try:
             assert started.wait(5)
-            assert client.post('/api/convert/' + 'a' * 32 + '/cancel').json()['phase'] == 'cancelling'
-            assert client.get('/api/convert/' + 'a' * 32 + '/progress').json()['phase'] == 'cancelling'
+            running = payload(client.get('/api/jobs'))[0]
+            assert (running['id'], running['kind'], running['state']) == (task_id, 'conversion', 'running')
+            assert payload(client.delete('/api/jobs/' + task_id))['phase'] == 'cancelling at the next safe boundary'
+            assert payload(client.get('/api/convert/' + task_id + '/progress'))['phase'] == 'cancelling'
             assert worker.is_alive()
         finally:
             finish.set()
             worker.join(5)
         assert responses and responses[0].status_code == 409
         assert len(paths) == 1 and not paths[0].parent.exists()
-        assert client.get('/api/convert/' + 'a' * 32 + '/progress').status_code == 404
+        assert client.get('/api/convert/' + task_id + '/progress').status_code == 404
+        cancelled = payload(client.get('/api/jobs/' + task_id))
+        assert cancelled['state'] == 'cancelled' and cancelled['result'] is None
 
 
 @pytest.mark.parametrize(("format_name", "encoding"), [
@@ -1711,8 +1717,12 @@ def test_conversion_budgets_members_and_zip_and_sends_native_download(tmp_path, 
         options.update(input_versions=preview["input_versions"], preview_token=preview["preview_token"], delivery="download")
 
         monkeypatch.setattr(api_module, "MAX_CONVERSION_OUTPUT_BYTES", 9)
-        limited = client.post("/api/convert", json=options)
+        failed_id = 'b' * 32
+        limited = client.post("/api/convert", json=options | {'operation_id': failed_id})
         assert limited.status_code == 400 and "Conversion output exceeds" in limited.json()["detail"]
+        failed = payload(client.get('/api/jobs/' + failed_id))
+        assert failed['state'] == 'failed' and failed['error'] == limited.json()['detail']
+        assert failed['result'] is None
         assert not list(scratch.glob("datakit-conversion-export-*"))
 
         monkeypatch.setattr(api_module, "MAX_CONVERSION_OUTPUT_BYTES", 30)
@@ -1721,7 +1731,8 @@ def test_conversion_budgets_members_and_zip_and_sends_native_download(tmp_path, 
         assert not list(scratch.glob("datakit-conversion-export-*"))
 
         monkeypatch.setattr(api_module, "MAX_CONVERSION_OUTPUT_BYTES", 10_000)
-        receipt = payload(client.post("/api/convert", json=options))
+        success_id = 'c' * 32
+        receipt = payload(client.post("/api/convert", json=options | {'operation_id': success_id}))
         assert receipt["filename"] == "datakit-export.zip"
         href = f"/api/convert/downloads/{receipt['download_token']}"
         download = client.get(href)
@@ -1730,7 +1741,23 @@ def test_conversion_budgets_members_and_zip_and_sends_native_download(tmp_path, 
             assert archive.namelist() == names
             assert [archive.read(name) for name in names] == [b"id\n1\n", b"id\n2\n"]
         assert client.get(href).status_code == 404
+        assert client.post('/api/convert', json=options | {'operation_id': success_id}).status_code == 409
         assert not list(scratch.glob("datakit-conversion-export-*"))
+
+    # Simulate a process exit after a conversion was registered but before it could finish.
+    interrupted_id = 'd' * 32
+    workspace.save_pipeline_task({
+        'id': interrupted_id, 'kind': 'conversion', 'dataset': first['id'], 'revision': 0, 'state': 'running',
+        'phase': 'writing conversion files', 'progress': 10, 'created_at': 1, 'input_versions': preview['input_versions'],
+    })
+    with TestClient(create_app(root)) as client:
+        listed = {item['id']: item for item in payload(client.get('/api/jobs'))}
+        assert listed[success_id]['conversion_filename'] == receipt['filename']
+        recovered = payload(client.get('/api/jobs/' + success_id))
+        assert recovered['result']['conversion_receipt'] == {key: value for key, value in receipt.items() if key != 'download_token'}
+        interrupted = payload(client.get('/api/jobs/' + interrupted_id))
+        assert interrupted['state'] == 'failed' and interrupted['phase'] == 'interrupted'
+        assert interrupted['result'] is None and 'Preview and export it again' in interrupted['error']
 
 
 def test_conversion_preview_matches_merged_split_download(tmp_path):
@@ -1821,6 +1848,55 @@ def test_comparison_key_diagnostics_and_input_budget(tmp_path, monkeypatch):
         for path in ('/api/compare', '/api/compare/export'):
             blocked = client.post(path, json=options)
             assert blocked.status_code == 400 and 'Comparison inputs exceed' in blocked.json()['detail']
+
+
+def test_scoped_comparison_matches_summary_and_full_cli_export(tmp_path):
+    old_path = tmp_path / 'previous.csv'
+    new_path = tmp_path / 'current.csv'
+    old_path.write_text(
+        'order_id,currency,amount,status\n0000,EUR,10.00,paid\n'
+        '00121,USD,18.00,paid\n00122,USD,20.00,paid\n00123,USD,31.99,paid\n00124,USD,50.00,pending\n',
+        encoding='utf-8',
+    )
+    new_path.write_text(
+        'order_id,currency,amount,status\n0000,EUR,10.00,paid\n'
+        '00121,USD,18.00,paid\n00122,USD,20.01,paid\n0000,EUR,10.00,paid\n'
+        '00124,USD,50.01,paid\n00125,USD,7.50,paid\n',
+        encoding='utf-8',
+    )
+    types = {'order_id': 'text', 'amount': 'decimal'}
+    old, new = [read_file(path, column_types=types) for path in (old_path, new_path)]
+    workspace = Workspace(tmp_path / 'workspace')
+    old_id = workspace.add(old_path.name, old)['id']
+    new_id = workspace.add(new_path.name, new)['id']
+    filters = [{'column': 'currency', 'op': 'eq', 'value': 'USD'}, {'column': 'amount', 'op': 'gte', 'value': '10.00'}]
+    options = {'old_id': old_id, 'new_id': new_id, 'old_revision': 0, 'new_revision': 0,
+               'keys': ['order_id'], 'numeric_tolerance': '0.01', 'filters': filters}
+    with TestClient(create_app(workspace.root)) as client:
+        summary = payload(client.post('/api/compare', json=options | {'limit': 1}))
+        assert [summary[name] for name in ('added', 'removed', 'modified')] == [0, 1, 1]
+        assert summary['scope'] == {'filters': filters, 'old': {'source_rows': 5, 'matched_rows': 4},
+                                    'new': {'source_rows': 6, 'matched_rows': 3}}
+        assert summary['input_versions']['new']['revision'] == 0 and summary['changes_total'] == 2
+        assert summary['changes'][0]['key'] == {'order_id': '00124'}
+        response = client.post('/api/compare/export', json=options)
+        assert response.is_success
+        selected = [json.loads(line) for line in response.text.splitlines()]
+        assert [(row['type'], row['key']['order_id']) for row in selected] == [('modified', '00124'), ('removed', '00123')]
+        cli_summary, cli_output = tmp_path / 'summary.json', tmp_path / 'changes.jsonl'
+        cli_summary.write_text(json.dumps(summary), encoding='utf-8')
+        command = CliRunner().invoke(app, ['diff', str(old_path), str(new_path), '--key', 'order_id',
+            '--column-type', 'order_id=text', '--column-type', 'amount=decimal', '--tolerance', '0.01',
+            '--filters', str(cli_summary), '--changes-output', str(cli_output)])
+        assert command.exit_code == 0, command.output
+        assert json.loads(command.stdout)['scope'] == summary['scope']
+        assert [json.loads(line) for line in cli_output.read_text(encoding='utf-8').splitlines()] == selected
+        duplicate = workspace.commit(new_id, 0, pl.concat([new, new.slice(4, 1)]), {'op': 'append'})
+        invalid = client.post('/api/compare', json=options | {'new_revision': duplicate['revision']})
+        assert invalid.status_code == 400
+        assert invalid.json()['comparison_key'] == {
+            'kind': 'duplicate_key', 'column': 'order_id', 'side': 'new', 'row': 6, 'first_row': 4,
+        }
 
 
 def test_comparison_pages_and_full_jsonl_export(tmp_path):
@@ -2453,6 +2529,39 @@ def test_workspace_failed_restore_keeps_staged_imports_and_existing_previews(tmp
         }))
         assert applied['dataset']['revision'] == 1
         assert list(tmp_path.glob('workspace-before-restore-*.zip'))
+
+
+def test_field_review_reads_only_the_aligned_previous_snapshot(tmp_path):
+    workspace = Workspace(tmp_path)
+    initial = pl.DataFrame({
+        'id': ['00125', '00126'],
+        'amount': pl.Series([None, Decimal('99999999999999999999.99')], dtype=pl.Decimal(24, 2)),
+        'description': ['', None],
+    })
+    dataset = workspace.add('orders.parquet', initial)
+    identifier = dataset['id']
+    with TestClient(create_app(tmp_path)) as client:
+        url = f'/api/datasets/{identifier}/previous-cell'
+        cell = {'revision': 0, 'row': 0, 'field': 'amount'}
+        assert payload(client.get(url, params=cell)) == {'state': 'initial'}
+        correction = {'op': 'edit', 'row': 0, 'column': 'amount', 'value': '0.25'}
+        corrected, _ = transform(initial, correction)
+        workspace.commit(identifier, 0, corrected, {'op': 'pipeline', 'steps': [correction]})
+        assert client.get(url, params=cell).status_code == 409
+        cell['revision'] = 1
+        assert payload(client.get(url, params=cell)) == {'state': 'available', 'value': None, 'clipping': None}
+        assert payload(client.get(url, params=cell | {'row': 1}))['value'] == '99999999999999999999.99'
+        assert payload(client.get(url, params=cell | {'field': 'description'}))['value'] == ''
+        assert client.get(url, params=cell | {'row': 2}).status_code == 400
+        with workspace.db() as db:
+            path = db.execute('SELECT path FROM versions WHERE dataset=? AND position=0', (identifier,)).fetchone()['path']
+        (tmp_path / path).unlink()
+        assert payload(client.get(url, params=cell)) == {'state': 'unavailable'}
+        # Equal row counts cannot prove that a join preserved record identity.
+        workspace.commit(identifier, 1, corrected.reverse(), {'op': 'join'})
+        assert payload(client.get(url, params=cell | {'revision': 2})) == {'state': 'unaligned'}
+        restored = workspace.move(identifier, 2, -1)
+        assert payload(client.get(url, params=cell | {'revision': restored['revision']})) == {'state': 'unavailable'}
 
 
 def test_workspace_history_opens_readable_snapshots_and_skips_damaged_versions(tmp_path):

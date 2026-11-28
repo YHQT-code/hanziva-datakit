@@ -3,11 +3,11 @@ import { History } from 'lucide-react'
 import { request, type Lang } from './client'
 import { wrapDialogTab } from './dialogKeyboard'
 import { localizeError } from './errors'
-import { downloadPrepared, pipelinePhase } from './Tools'
+import { downloadPrepared, pipelinePhase, saveJSON, type ConversionReceipt } from './Tools'
 
 type TaskReceipt = {
   id: string
-  kind: 'pipeline' | 'cleaning'
+  kind: 'pipeline' | 'cleaning' | 'conversion'
   state: 'queued' | 'running' | 'committing' | 'succeeded' | 'failed' | 'cancelled'
   phase: string
   progress: number
@@ -20,6 +20,7 @@ type TaskReceipt = {
   output_revision: number | null
   output_rows: number | null
   can_download_delivery: boolean
+  conversion_filename: string | null
 }
 
 export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose: () => void}) {
@@ -34,6 +35,7 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
     queued: t('Queued', '排队中'), running: t('Running', '处理中'), committing: t('Saving', '正在保存'),
     succeeded: t('Succeeded', '已完成'), failed: t('Failed', '失败'), cancelled: t('Cancelled', '已取消'),
   }
+  const kindLabels = {pipeline: t('Pipeline', '流水线'), cleaning: t('Cleaning', '清洗'), conversion: t('Conversion', '格式转换')}
   const date = new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en', {dateStyle: 'medium', timeStyle: 'short'})
 
   async function perform(work: (signal: AbortSignal) => Promise<void>) {
@@ -81,11 +83,19 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
     })
   }
 
+  function downloadConversionReceipt(id: string) {
+    void perform(async signal => {
+      const task = await request<{result: {conversion_receipt: ConversionReceipt}}>('/jobs/' + encodeURIComponent(id), undefined, 'GET', signal)
+      const receipt = task.result.conversion_receipt
+      if (!signal.aborted) saveJSON(receipt, receipt.filename + '.receipt.json')
+    })
+  }
+
   return <dialog ref={modal} className="dialog task-history-dialog" aria-labelledby={title}
     onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); close()}}>
     <header><div className="dialog-icon"><History size={19}/></div><div>
       <h2 id={title}>{t('Workspace task history', '工作区任务历史')}</h2>
-      <p>{t('Up to 100 recent cleaning and pipeline tasks, including interrupted runs.', '最近最多 100 项清洗和流水线任务，包含中断的运行。')}</p>
+      <p>{t('Up to 100 recent cleaning, conversion and pipeline tasks, including interrupted runs.', '最近最多 100 项清洗、格式转换和流水线任务，包含中断的运行。')}</p>
     </div></header>
     <div className="dialog-body task-history-body">
       {working && <p role="status">{t('Working…', '处理中…')}</p>}
@@ -94,7 +104,7 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
       {receipts?.map(receipt => {
         const source = receipt.input_versions.find(input => input.id === receipt.dataset_id)
         const name = source?.name ?? receipt.dataset_id
-        const kind = receipt.kind === 'pipeline' ? t('Pipeline', '流水线') : t('Cleaning', '清洗')
+        const kind = kindLabels[receipt.kind]
         const created = new Date(receipt.created_at * 1000)
         const cancellable = (receipt.state === 'running' || receipt.state === 'queued')
           && receipt.phase !== 'cancelling at the next safe boundary'
@@ -111,10 +121,12 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
               {receipt.output_revision !== null && <div><dt>{t('Result', '结果')}</dt><dd>{t('Revision', '版本')} {receipt.output_revision}
                 {receipt.output_rows !== null && ` · ${receipt.output_rows.toLocaleString()} ${t('rows', '行')}`}
                 {receipt.output_revision === receipt.input_revision && ` · ${t('No changes', '无更改')}`}</dd></div>}
+              {receipt.conversion_filename && <div><dt>{t('Prepared download', '已备好的文件')}</dt><dd>{receipt.conversion_filename}</dd></div>}
               {receipt.finished_at !== null && <div><dt>{t('Finished', '结束时间')}</dt><dd>{date.format(receipt.finished_at * 1000)}</dd></div>}
             </dl>
             {cancellable && <button disabled={working} onClick={() => cancelTask(receipt.id)}>{t('Cancel task', '取消任务')}</button>}
             {receipt.can_download_delivery && <button disabled={working} onClick={() => downloadDelivery(receipt.id)}>{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
+            {receipt.conversion_filename && <button disabled={working} onClick={() => downloadConversionReceipt(receipt.id)}>{t('Download receipt JSON', '下载回执 JSON')}</button>}
           </div>
         </details>
       })}

@@ -22,6 +22,8 @@ FIXTURE = 'import_edge_cases.csv'
 PIPELINE = 'import_edge_cases.pipeline.json'
 RECONCILIATION_FILES = (
     'reconciliation_previous.csv', 'reconciliation_current.csv', 'reconciliation_duplicate.csv',
+    'monthly_orders_previous.csv', 'monthly_orders_current.csv', 'monthly_customers.xlsx',
+    'monthly_reconciliation.pipeline.json',
 )
 
 

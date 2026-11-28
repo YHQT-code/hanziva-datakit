@@ -2,12 +2,17 @@
 
 ## 0.2.0
 
+- Apply the HANZIVA Labs workbench design in light and dark themes. Highlight the selected record and show its current field value in the review panel.
+- Review the previous snapshot value beside the selected cell after a row-preserving edit or update, without undoing the current work.
+- Run the monthly reconciliation example with customer workbook enrichment, a duplicate-key quality gate, a verifiable delivery ZIP, and complete record differences.
+- Filter both inputs before comparing records. Keep source revisions and matching row counts in the summary, and reuse its filters in the CLI.
 - Recover cleaning and pipeline receipts from the workspace menu after reconnecting or restarting. Re-download a pipeline delivery from its retained output revision, even after subsequent edits.
 - Replaying a pipeline apply request with the same task ID and settings returns the original receipt.
 - Verify a received delivery ZIP locally in the workbench or with `datakit verify-delivery`, including output bytes, row count, serialized fields and Parquet types.
 - Load portable quality rules, record the scanned import and saved rule version in a report, and reproduce checks and source locations from the original file with the CLI.
 - Export chart data with its source revision, settings and sample scope. Give PNG and SVG charts readable captions and accessible SVG descriptions.
 - Show how many conversion files and rows were sampled, then return a receipt for the files actually written with sizes and checksums.
+- Keep conversion receipts and failure or cancellation status in workspace task history after reopening DataKit.
 
 ## 0.1.0
 
