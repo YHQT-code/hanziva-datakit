@@ -1,9 +1,0 @@
-.git
-.venv
-**/node_modules
-apps/web/public/third-party-notices.txt
-**/__pycache__
-.pytest_cache
-src/datakit/web
-dist
-output
