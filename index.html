@@ -90,14 +90,28 @@ datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</cod
         </div>
         <pre><code>datakit diff reconciliation_previous.csv reconciliation_current.csv --key order_id --column-type order_id=text --column-type amount=decimal --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
         <p>按 JSONL 中的 <code>type</code> 字段计数，应得到新增 00125、删除 00123、修改 00124 各一条。00122 的变动为 1 美分，在容差内。</p>
+        <h3>加入客户明细并核验交付包</h3>
+        <p>将下面四个文件保存到同一个目录。流水线保留样例中业务确认的末条订单，按客户编号关联 Excel 工作表，并在输出前检查订单号唯一、客户已匹配、金额非负等规则。</p>
+        <div class="actions">
+          <a class="touch" href="monthly_orders_previous.csv" download>上月订单（含客户编号）</a>
+          <a class="touch" href="monthly_orders_current.csv" download>本月订单（含重复记录）</a>
+          <a class="touch" href="monthly_customers.xlsx" download>客户表 XLSX</a>
+          <a class="touch" href="monthly_reconciliation.pipeline.json" download>流水线 JSON</a>
+        </div>
+        <pre><code>datakit run monthly_reconciliation.pipeline.json --input monthly_orders_previous.csv --output previous.parquet
+datakit run monthly_reconciliation.pipeline.json --delivery current.zip
+datakit verify-delivery current.zip
+python -m zipfile -e current.zip current-delivery
+datakit diff previous.parquet current-delivery/data/result.parquet --key order_id --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
+        <p>本月交付包应包含 4 行，仍有新增、删除、修改各一条。把流水线副本的 <code>selection</code> 改为 <code>Duplicate keys</code> 后运行，重复客户编号会使质量分低于 100 分门槛并阻止交付。</p>
       </details>
     </section>
 
     <section class="section shell" id="release" aria-labelledby="release-title">
       <header class="section-heading">
-        <div><h2 id="release-title">获取 DataKit</h2><p>版本 0.1.0 · 公开预览 · <a href="LICENSE.txt">MIT 许可</a></p></div>
+        <div><h2 id="release-title">获取 DataKit</h2><p>版本 0.2.0 · 公开预览 · <a href="LICENSE.txt">MIT 许可</a></p></div>
       </header>
-      <div class="actions"><a class="button primary" href="https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.1.0">下载发行版与校验值</a> <a href="https://github.com/YHQT-code/hanziva-datakit/tree/v0.1.0">查看对应版本源码</a> <a href="https://github.com/YHQT-code/hanziva-datakit/blob/v0.1.0/docs/troubleshooting.md">安装与恢复</a></div>
+      <div class="actions"><a class="button primary" href="https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.2.0">下载发行版与校验值</a> <a href="https://github.com/YHQT-code/hanziva-datakit/tree/v0.2.0">查看对应版本源码</a> <a href="https://github.com/YHQT-code/hanziva-datakit/blob/v0.2.0/docs/troubleshooting.md">安装与恢复</a></div>
       <details class="detail">
         <summary>性能与使用边界</summary>
         <p>Apple M1 Max、32 GiB 上的 100 万行合成 CSV，从解码到首屏数据中位数 4.17 秒。已导入 Parquet 首屏 8.3 毫秒，筛选排序三次中最长 147.8 毫秒。结果使用系统缓存，计算时间不含浏览器绘制。单文件 Web 上传上限 256 MiB。</p>
