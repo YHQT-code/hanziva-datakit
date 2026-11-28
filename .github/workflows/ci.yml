@@ -1,10 +1,19 @@
 name: Build and verify
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   core:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -58,6 +67,7 @@ jobs:
   wheel-smoke:
     needs: web
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest

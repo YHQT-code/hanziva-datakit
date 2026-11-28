@@ -3,6 +3,7 @@
 import json
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import date
@@ -92,7 +93,10 @@ def main():
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         server = subprocess.Popen(
-            ["datakit", "serve", "--port", str(port), "--workspace", str(workspace)],
+            # On Windows the console launcher spawns a child interpreter. Start
+            # Python directly so waiting on this handle also releases its locks.
+            [sys.executable, "-c", "from datakit.cli import app; app()",
+             "serve", "--port", str(port), "--workspace", str(workspace)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
