@@ -1,0 +1,55 @@
+name: Trial feedback / 独立试用反馈
+description: Record your installation and seven-order workflow, including successful runs.
+title: "[Trial] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use the seven-order walkthrough linked from your [DataKit release](https://github.com/YHQT-code/hanziva-datakit/releases).
+        请使用你安装版本发行页上的七行订单教程。
+        This report is public. Share synthetic examples and remove private paths and credentials from logs.
+        反馈会公开，请使用合成数据并移除私有路径和凭据。安全问题请使用[私密报告入口](https://github.com/YHQT-code/hanziva-datakit/security/advisories/new)。
+  - type: input
+    id: release
+    attributes:
+      label: DataKit version / DataKit 版本
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      description: Operating system and version, Python version, and browser used / 操作系统及版本、Python 版本、所用浏览器
+      placeholder: Windows 11, Python 3.12.10, Firefox 159
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Trial result / 试用结果
+      options:
+        - Completed independently / 独立完成
+        - Completed with help / 在帮助下完成
+        - Stopped before completion / 未完成
+    validations:
+      required: true
+  - type: checkboxes
+    id: steps
+    attributes:
+      label: Steps completed / 已完成步骤
+      options:
+        - label: Installed DataKit and opened the local workbench / 安装并打开本地工作台
+        - label: Imported the seven rows and checked the invalid source values / 导入七行并核对原始错值
+        - label: Applied the pipeline and checked order 00125 / 应用流水线并核对订单 00125
+        - label: Downloaded and verified the seven-row delivery ZIP / 下载并核验七行交付 ZIP
+  - type: textarea
+    id: first-blocker
+    attributes:
+      label: First difficulty / 第一处卡点
+      description: What step were you on and what did you see? You can leave this blank if there was no difficulty. / 说明所在步骤和实际结果。过程顺利时可留空。
+  - type: textarea
+    id: screen-reader
+    attributes:
+      label: Screen reader observations / 读屏观察
+      description: If used, give the reader name and version, action, and words announced. / 如使用读屏，请填写名称、版本、触发操作和实际听到的内容。

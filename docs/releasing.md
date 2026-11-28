@@ -10,6 +10,8 @@ The public repository is [YHQT-code/hanziva-datakit](https://github.com/YHQT-cod
 
 For a stable release, have an independent user install the candidate and follow the [seven-order walkthrough](edge-case-walkthrough.md) through export. Record their platform, result and any blocker. This check can run while the candidate completes CI. Confirm the representative keyboard and screen reader workflows on supported platforms before describing their accessibility support.
 
+For results that can be shared publicly, use the **Trial feedback / 独立试用反馈** form in the repository's issue chooser. Record independent completion, completion with help, or the step where the trial stopped.
+
 The wheel check matrix verifies the checksum before installation and checks bundled JavaScript, CSS and third-party notices. It then runs the seven-order pipeline through the installed workbench and CLI, compares the resulting Parquet schema and values, and verifies that a failed CLI quality gate exits with status 3 and creates no output. The Docker check imports and reads a small sample, restarts the container, then replaces it with a new container using the same named volume. Each container must be able to read the same rows. A separate smoke run uses Docker's `--network none` to check the installed workbench and CLI with only loopback networking.
 
 Local verification used the same Wheel with Python 3.12.16 in an isolated macOS arm64 environment and in Docker Desktop 29.9.3 on Linux arm64. The Linux smoke run also completed with networking disabled. Restarting and replacing the container preserved the imported table on its named volume.
