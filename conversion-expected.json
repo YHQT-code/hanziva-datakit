@@ -1,0 +1,95 @@
+{
+  "engine_version": "0.2.1",
+  "inputs": [
+    {
+      "name": "reconciliation_previous.csv",
+      "import_options": {
+        "column_types": {
+          "order_id": "text",
+          "amount": "decimal"
+        }
+      }
+    },
+    {
+      "name": "reconciliation_current.csv",
+      "import_options": {
+        "column_types": {
+          "order_id": "text",
+          "amount": "decimal"
+        }
+      }
+    }
+  ],
+  "settings": {
+    "format": "csv",
+    "encoding": "utf-8",
+    "split_rows": 1,
+    "merge": true,
+    "fields": [
+      "order_number",
+      "amount",
+      "status"
+    ],
+    "rename": {
+      "order_id": "order_number"
+    }
+  },
+  "files": [
+    {
+      "name": "merged-001.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 44,
+      "sha256": "c96f5b6a3e262b9aa58da6fbc0c5554e22d55c95af2ea1c7688e8973041823cf"
+    },
+    {
+      "name": "merged-002.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 44,
+      "sha256": "15c0e46dbf2b66bb5a58f17cd26cd2b64526f27e86323e1ba19b5cb132048231"
+    },
+    {
+      "name": "merged-003.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 44,
+      "sha256": "42922108eedaa496e73b925dd92c0ac5e8f13ae2bd39b434957b77562aecf401"
+    },
+    {
+      "name": "merged-004.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 47,
+      "sha256": "2a020e6402df1340162be57c28f24740697a7c3c64d27565468b41ce06c5c7fe"
+    },
+    {
+      "name": "merged-005.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 44,
+      "sha256": "c96f5b6a3e262b9aa58da6fbc0c5554e22d55c95af2ea1c7688e8973041823cf"
+    },
+    {
+      "name": "merged-006.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 44,
+      "sha256": "b427ac8ec32b1850fea1bf76a330db77ca9edcef563033266170851432f7e178"
+    },
+    {
+      "name": "merged-007.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 44,
+      "sha256": "7cceb89b48b984f4cc76cdc119bef3b24330e6247725c7aea5b7dfe9e532895f"
+    },
+    {
+      "name": "merged-008.csv",
+      "rows": 1,
+      "columns": 3,
+      "bytes": 43,
+      "sha256": "cdee90617f9351379c583880147e63cf68fabbf34cbbed5d6a2ca1fa1e3781b9"
+    }
+  ]
+}
