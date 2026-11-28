@@ -1,27 +1,34 @@
 """Build the static HANZIVA Labs project page from the DataKit checkout."""
 
 import argparse
+import csv
 import json
 import re
+import tomllib
 from html import escape
 from pathlib import Path
 from shutil import copyfile
 from string import Template
+from tempfile import TemporaryDirectory
+from threading import Event
 from urllib.parse import urlsplit
 
 from datakit import __version__
-from datakit.api import json_data
+from datakit.analytics import analyze
+from datakit.api import json_data, merge_frames, preview_conversion_files, write_conversion_files
 from datakit.cli import read_input
 from datakit.files import read_file
 from datakit.pipeline import run_pipeline
+from datakit.row_filters import filter_expression
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 EXAMPLES = ROOT / 'examples'
 FIXTURE = 'import_edge_cases.csv'
 PIPELINE = 'import_edge_cases.pipeline.json'
+CONVERSION_INPUTS = ('reconciliation_previous.csv', 'reconciliation_current.csv')
 RECONCILIATION_FILES = (
-    'reconciliation_previous.csv', 'reconciliation_current.csv', 'reconciliation_duplicate.csv',
+    *CONVERSION_INPUTS, 'reconciliation_duplicate.csv',
     'monthly_orders_previous.csv', 'monthly_orders_current.csv', 'monthly_customers.xlsx',
     'monthly_reconciliation.pipeline.json',
 )
@@ -43,6 +50,74 @@ def build_demo():
         ],
         'score': report['quality']['score'],
         'minimumScore': report['quality_gate']['minimum_score'],
+    }
+
+
+def build_scatter(source):
+    with source.open('w', encoding='utf-8', newline='') as stream:
+        writer = csv.writer(stream, lineterminator='\n')
+        writer.writerow(('status', 'item_count', 'processing_hours'))
+        for index in range(1, 1301):
+            status = 'fulfilled' if index % 8 else 'open'
+            count = index * 73 % 211 % 100 + 1
+            hours = 5 + count * 0.32 + (index * 43 % 37) * 0.45 + (12 if status == 'open' else 0)
+            writer.writerow((status, count if index % 41 else '', f'{hours:.2f}' if index % 19 else ''))
+
+    frame = read_file(source)
+    cases = {}
+    for status in ('all', 'fulfilled', 'open'):
+        matched = frame if status == 'all' else frame.filter(filter_expression(frame.schema, 'status', 'eq', status))
+        result = analyze(matched, {'mode': 'scatter', 'x': 'item_count', 'y': 'processing_hours', 'limit': 1000})
+        cases[status] = {
+            'sourceRows': frame.height, 'matchedRows': matched.height,
+            'eligibleRows': result['eligible_rows'], 'sampleRows': result['sample_rows'],
+            'points': [[row['item_count'], row['processing_hours']] for row in result['rows']],
+        }
+    return cases
+
+
+def build_conversion(destination):
+    import_options = {'column_types': {'order_id': 'text', 'amount': 'decimal'}}
+    fields = ['order_number', 'amount', 'status']
+    inputs = [
+        (name, read_input(EXAMPLES / name, import_options).rename({'order_id': 'order_number'}).select(fields))
+        for name in CONVERSION_INPUTS
+    ]
+    merged, warnings = merge_frames(inputs)
+    frames = [('merged', merged)]
+    settings = {'format': 'csv', 'encoding': 'utf-8', 'split_rows': 1}
+    files = []
+    with TemporaryDirectory(prefix='datakit-labs-conversion-') as scratch:
+        directory = Path(scratch)
+        preview = preview_conversion_files(frames, settings, cancel_event=Event(), scratch_root=directory)
+        write_conversion_files(frames, settings, directory, receipt_files=files)
+    if warnings or preview['warnings'] or preview['oversized_samples']:
+        raise ValueError('Unexpected warning in the Labs conversion example.')
+    first_files = preview['output_previews']
+    sample_rows = [
+        (entry['name'], *(row[field] for field in fields))
+        for entry in first_files for row in entry['preview']['rows']
+    ]
+    actual_rows = [(entry['name'], entry['rows'], entry['columns'], entry['bytes']) for entry in files]
+    receipt = {
+        'engine_version': __version__,
+        'inputs': [{'name': name, 'import_options': import_options} for name in CONVERSION_INPUTS],
+        'settings': settings | {'merge': True, 'fields': fields, 'rename': {'order_id': 'order_number'}},
+        'files': files,
+    }
+    (destination / 'conversion-expected.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+
+    def table_rows(rows):
+        return ''.join(
+            f'<tr><th scope="row">{escape(name)}</th>'
+            + ''.join(f'<td>{escape(str(value))}</td>' for value in values) + '</tr>\n'
+            for name, *values in rows
+        )
+
+    return {
+        'conversion_summary': f'计划写出 {len(preview["files"])} 个 CSV。预览回读其中 {len(first_files)} 个，共 {len(sample_rows)} 行。',
+        'conversion_samples': table_rows(sample_rows),
+        'conversion_files': table_rows(actual_rows),
     }
 
 
@@ -81,7 +156,7 @@ def project_identity(args, parser):
     ref = escape(tag or revision)
     release = (f'<a class="button primary" href="{repository}/releases/tag/{ref}">下载发行版与校验值</a>'
                if tag else '<p>安装包准备中，目前可从源码启动。</p>')
-    contact_link = (f'<a class="button" href="mailto:{escape(contact)}?subject=HANZIVA%20Labs%20DataKit">联系技术服务</a>'
+    contact_link = (f'<a class="button" id="technical-contact" href="mailto:{escape(contact)}?subject=HANZIVA%20Labs%20DataKit">技术咨询 · {escape(contact)}</a>'
                     if contact else '<p>技术咨询地址准备中。可先在本机保存需求简报。</p>')
     return {
         'robots': '',
@@ -104,12 +179,24 @@ def main():
     parser.add_argument('destination', type=Path)
     parser.add_argument('--identity', type=Path, help='JSON configuration for the public source or release.')
     args = parser.parse_args()
+    with (ROOT / 'pyproject.toml').open('rb') as project_file:
+        source_version = tomllib.load(project_file)['project']['version']
+    if __version__ != source_version:
+        parser.error(
+            f'The installed DataKit version ({__version__}) does not match this checkout '
+            f'({source_version}). Install the matching checkout before building the project page.'
+        )
     identity = project_identity(args, parser)
     data = json.dumps(build_demo(), ensure_ascii=False, allow_nan=False).replace('<', '\\u003c')
-    page = Template((HERE / 'index.html').read_text(encoding='utf-8')).substitute(
-        identity, demo=data, version=escape(__version__),
-    )
     args.destination.mkdir(parents=True, exist_ok=True)
+    scatter = build_scatter(args.destination / 'scatter_orders.csv')
+    summary = scatter['fulfilled']
+    page = Template((HERE / 'index.html').read_text(encoding='utf-8')).substitute(
+        identity | build_conversion(args.destination), demo=data, version=escape(__version__),
+        scatter=json.dumps(scatter, allow_nan=False, separators=(',', ':')),
+        scatter_summary=(f'合成订单共 {summary["sourceRows"]:,} 行。已完成订单匹配 {summary["matchedRows"]:,} 行，'
+                         f'其中 {summary["eligibleRows"]:,} 对值可绘制，图中显示 {summary["sampleRows"]:,} 个样点。'),
+    )
     (args.destination / 'index.html').write_text(page, encoding='utf-8')
     for name in ('labs.css', 'labs.js'):
         copyfile(HERE / name, args.destination / name)

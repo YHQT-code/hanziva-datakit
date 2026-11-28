@@ -79,6 +79,7 @@
         <pre><code>datakit run import_edge_cases.pipeline.json --preview
 datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</code></pre>
         <p>预期输出 7 行，质量分 <strong id="quality-score">98.37</strong>，门槛 <span id="quality-minimum">90</span>。核对 00124 的空值、00126 的空字符串和精确金额，以及 00125 的两项修正。</p>
+        <button type="button" data-brief-service="diagnosis" data-brief-case="workbench" hidden>准备文件诊断简报</button>
       </details>
       <details class="detail" id="monthly-reconciliation">
         <summary>每月对账示例</summary>
@@ -104,6 +105,66 @@ datakit verify-delivery current.zip
 python -m zipfile -e current.zip current-delivery
 datakit diff previous.parquet current-delivery/data/result.parquet --key order_id --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
         <p>本月交付包应包含 4 行，仍有新增、删除、修改各一条。把流水线副本的 <code>selection</code> 改为 <code>Duplicate keys</code> 后运行，重复客户编号会使质量分低于 100 分门槛并阻止交付。</p>
+        <button type="button" data-brief-service="workflow" data-brief-case="monthly-reconciliation" hidden>准备月度对账定制简报</button>
+      </details>
+      <details class="detail" id="order-scatter">
+        <summary>用散点图核对订单处理范围</summary>
+        <p>比较合成订单的件数和处理时长。DataKit 先筛选订单，再排除任一坐标为空或非有限数值的记录，最后按源文件顺序等距选取最多 1,000 对。</p>
+        <div class="actions scatter-settings">
+          <label id="scatter-control" hidden>订单状态
+            <select id="scatter-filter">
+              <option value="all">全部</option>
+              <option value="fulfilled" selected>已完成</option>
+              <option value="open">处理中</option>
+            </select>
+          </label>
+          <a class="touch" href="scatter_orders.csv" download>下载同一份散点图 CSV</a>
+        </div>
+        <figure class="scatter-figure">
+          <canvas id="scatter-plot" role="img" aria-label="订单件数与处理时长散点图" aria-describedby="scatter-caption" hidden></canvas>
+          <figcaption id="scatter-caption" role="status">${scatter_summary}</figcaption>
+        </figure>
+        <details id="scatter-table" hidden>
+          <summary>查看前八个样点</summary>
+          <div class="table-region" tabindex="0" role="region" aria-label="散点图样点表">
+            <table>
+              <caption class="sr-only">当前筛选范围内的前八个绘图样点</caption>
+              <thead><tr><th scope="col">订单件数</th><th scope="col">处理时长（小时）</th></tr></thead>
+              <tbody id="scatter-points"></tbody>
+            </table>
+          </div>
+        </details>
+        <p>下载 CSV 并在 DataKit 中导入，打开「数据可视化」，选择散点图。横轴字段选 <code>item_count</code>，数值字段选 <code>processing_hours</code>。在「筛选源记录」中设定 <code>status</code> 等于 <code>fulfilled</code> 或 <code>open</code>，清空筛选可查看全部订单。</p>
+        <p>生成图表后导出 PNG 或 SVG，核对图片底部的筛选行数、有效数值对和样点数。导出的数据 JSON 也包含这三个数。</p>
+      </details>
+      <details class="detail" id="conversion-handoff">
+        <summary>核对格式转换预览和交付文件</summary>
+        <p>把两批合成订单合并为 CSV。这个练习每个文件只写一行，便于看清抽样边界。${conversion_summary}每个可预览文件最多回读 5 行。</p>
+        <div class="conversion-review">
+          <div class="table-region" tabindex="0" role="region" aria-label="转换预览样张">
+            <table>
+              <caption>回读样张</caption>
+              <thead><tr><th scope="col">文件</th><th scope="col">订单号</th><th scope="col">金额</th><th scope="col">状态</th></tr></thead>
+              <tbody>${conversion_samples}</tbody>
+            </table>
+          </div>
+          <div class="table-region" tabindex="0" role="region" aria-label="实际转换文件清单">
+            <table>
+              <caption>实际写出文件</caption>
+              <thead><tr><th scope="col">文件</th><th scope="col">行数</th><th scope="col">字段数</th><th scope="col">字节</th></tr></thead>
+              <tbody>${conversion_files}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="actions">
+          <a class="touch" href="reconciliation_previous.csv" download>下载上月订单</a>
+          <a class="touch" href="reconciliation_current.csv" download>下载本月订单</a>
+          <a class="touch" href="conversion-expected.json" download>下载预期清单与 SHA-256</a>
+        </div>
+        <h3>在 DataKit 复现</h3>
+        <p>导入两批订单，把 <code>order_id</code> 锁为文本、<code>amount</code> 锁为精确小数。在「格式转换」按上月、本月的顺序选择来源，选 CSV 和 UTF-8，勾选按字段名合并。把两份表的 <code>order_id</code> 都映射为 <code>order_number</code>，依次选择 <code>order_number</code>、<code>amount</code>、<code>status</code>，每份文件设为 1 行。</p>
+        <p>先预览前导零与实际读取的样张，再导出。用「转换回执」核对每份文件的行数和 SHA-256。下载过期、任务取消或服务重启导致中断时，从「工作区任务历史」核对任务状态，再用原设置重新预览和导出。</p>
+        <p>要练习排错，把任一来源的 <code>currency</code> 临时映射为 <code>amount</code>。预览会提示目标字段重名。清除这条映射后重新预览。</p>
       </details>
     </section>
 
@@ -129,18 +190,31 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
     </section>
 
     <section class="section shell" id="support" aria-labelledby="support-title">
-      <header class="section-heading"><div><h2 id="support-title">技术服务</h2><p>文件诊断或定制处理流程。</p></div></header>
-      <div class="actions">${contact_link}</div>
+      <header class="section-heading"><h2 id="support-title">技术服务</h2></header>
+      <div class="actions">
+        <button type="button" data-brief-service="diagnosis" data-brief-case="support" hidden>诊断文件问题</button>
+        <button type="button" data-brief-service="workflow" data-brief-case="support" hidden>定制处理流程</button>
+        ${contact_link}
+      </div>
       <details class="detail" id="brief" hidden>
-        <summary>准备需求简报</summary>
-        <p>填写任务信息和验收条件，将简报下载到本机。需要样本时再约定私密渠道。</p>
-        <form id="brief-form">
-          <label>服务类型<select name="service"><option>诊断文件问题</option><option>定制处理流程</option></select></label>
-          <label>任务与预期结果<textarea name="task" rows="3" maxlength="1600" required></textarea></label>
-          <label>格式、规模与频率<input name="format" maxlength="200"></label>
-          <label>运行环境与期限<input name="environment" maxlength="200"></label>
+        <summary>需求简报</summary>
+        <p id="brief-source">来源 · 技术服务</p>
+        <p>简报保存在本机。请填写任务和验收条件，样本文件可在约定私密渠道后提供。</p>
+        <form id="brief-form" data-version="${version}">
+          <label>服务类型<select name="service"><option value="diagnosis">诊断文件问题</option><option value="workflow">定制处理流程</option></select></label>
+          <label>任务与预期结果<textarea name="task" rows="3" maxlength="1600" aria-describedby="brief-source" required></textarea></label>
+          <div class="brief-fields">
+            <label>文件格式<input name="format" maxlength="160"></label>
+            <label>每批数据量<input name="volume" maxlength="160"></label>
+            <label>处理频率<input name="frequency" maxlength="160"></label>
+            <label>运行环境<input name="environment" maxlength="160"></label>
+            <label>期望期限<input name="deadline" maxlength="160"></label>
+          </div>
           <label>验收条件<textarea name="acceptance" rows="3" maxlength="1600" required></textarea></label>
-          <button class="button primary" type="submit">保存简报到本机</button>
+          <div class="actions">
+            <button class="button primary" type="submit">保存简报到本机</button>
+            <button id="brief-compose" type="submit" hidden>打开邮件草稿</button>
+          </div>
           <p id="brief-status" role="status"></p>
         </form>
       </details>
@@ -148,5 +222,6 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
   </main>
   <footer class="shell footer"><strong>HANZIVA Labs</strong><div>${maintainer_links}</div></footer>
   <script type="application/json" id="demo-data">${demo}</script>
+  <script type="application/json" id="scatter-data">${scatter}</script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # File format compatibility
 
-This guide describes the behavior implemented by DataKit 0.1.x. The package supports Python 3.11 and later. When output could change a value or representation, the converter previews the selected format and lists warnings. Use Parquet when preserving inferred column types is the priority.
+This guide describes the behavior implemented by DataKit 0.2.0. The package requires Python 3.11 or later, and the release was tested with Python 3.11 and 3.12. When output could change a value or representation, the converter previews the selected format and lists warnings. Use Parquet when preserving inferred column types is the priority.
 
 | Format | Import | Export | Behavior and limits |
 | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ SQL CSV downloads distinguish null (unquoted empty field) from an empty string (
 
 ## 简体中文
 
-本页说明 DataKit 0.1.x 的实际格式行为。若导出可能改变值或表示方式，转换器会按目标格式预览并列出警告。需要尽量保留推断字段类型时，优先选择 Parquet。
+本页说明 DataKit 0.2.0 的格式行为。该版本要求 Python 3.11 或更高版本，发行验收使用了 Python 3.11 和 3.12。若导出可能改变值或表示方式，转换器会按目标格式预览并列出警告。需要尽量保留推断字段类型时，优先选择 Parquet。
 
 | 格式 | 导入 | 导出 | 行为与限制 |
 | --- | --- | --- | --- |

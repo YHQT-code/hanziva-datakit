@@ -75,9 +75,10 @@ export default function DeliveryVerificationDialog({lang, onClose}: {lang: Lang;
       <div className="dialog-body delivery-verification-body">
         <label>{t('Delivery file', '交付文件')}<input type="file" accept=".zip,application/zip" disabled={busy} aria-label={t('Delivery file', '交付文件')}
           onChange={event => {setFile(event.currentTarget.files?.[0]); setResult(undefined); setError('')}}/></label>
-        <label>{t('Expected output SHA-256 (optional)', '预期结果 SHA-256（选填）')}
+        <label>{t('Expected result file SHA-256 (optional)', '预期结果文件 SHA-256（选填）')}
           <input type="text" value={expected} disabled={busy} spellCheck={false}
             onChange={event => {setExpected(event.target.value); setResult(undefined); setError('')}}/></label>
+        <p>{t('Enter the checksum for the result file inside the ZIP, if supplied separately.', '如收到单独提供的校验值，请填写 ZIP 内结果文件的 SHA-256。')}</p>
         <p role="status" aria-atomic="true" className={busy || result ? undefined : 'visually-hidden'}>
           {busy ? t('Verifying delivery…', '正在核验交付…') : result && <>
             <strong>{t('Delivery verified', '交付核验通过')}</strong> · {result.checks.rows.toLocaleString()} {t('rows', '行')}

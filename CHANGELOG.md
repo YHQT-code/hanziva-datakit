@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+## 0.2.1
+
+- Clarify the expected result-file checksum and explain how to obtain converted files from task history.
+
+- Reject Labs page builds when the installed DataKit version differs from the checkout, so generated examples carry the correct version.
+- Open separate technical-service briefs for file diagnosis and workflow customization from the DataKit project page, and include the originating case and version in the local download.
+- Use a configured Labs inbox to open a mail draft from the brief, and save a complete text file when the visitor needs to attach a long request.
+- Explore the same synthetic order scatter plot on the Labs page and in DataKit, with filtering, finite pair counts, and reproducible samples.
+- Compare conversion readback samples with the complete file receipt and practice recovering from a failed preview in the Labs order handoff example.
+
 ## 0.2.0
 
 - Apply the HANZIVA Labs workbench design in light and dark themes. Highlight the selected record and show its current field value in the review panel.

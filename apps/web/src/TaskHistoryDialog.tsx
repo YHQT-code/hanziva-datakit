@@ -121,12 +121,12 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
               {receipt.output_revision !== null && <div><dt>{t('Result', '结果')}</dt><dd>{t('Revision', '版本')} {receipt.output_revision}
                 {receipt.output_rows !== null && ` · ${receipt.output_rows.toLocaleString()} ${t('rows', '行')}`}
                 {receipt.output_revision === receipt.input_revision && ` · ${t('No changes', '无更改')}`}</dd></div>}
-              {receipt.conversion_filename && <div><dt>{t('Prepared download', '已备好的文件')}</dt><dd>{receipt.conversion_filename}</dd></div>}
+              {receipt.conversion_filename && <div><dt>{t('Exported file name', '导出文件名')}</dt><dd>{receipt.conversion_filename}</dd></div>}
               {receipt.finished_at !== null && <div><dt>{t('Finished', '结束时间')}</dt><dd>{date.format(receipt.finished_at * 1000)}</dd></div>}
             </dl>
             {cancellable && <button disabled={working} onClick={() => cancelTask(receipt.id)}>{t('Cancel task', '取消任务')}</button>}
             {receipt.can_download_delivery && <button disabled={working} onClick={() => downloadDelivery(receipt.id)}>{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
-            {receipt.conversion_filename && <button disabled={working} onClick={() => downloadConversionReceipt(receipt.id)}>{t('Download receipt JSON', '下载回执 JSON')}</button>}
+            {receipt.conversion_filename && <><p>{t('The receipt remains available here. To obtain the converted file again, preview and export it again.', '这里可下载转换回执。如需再次获取转换文件，请重新预览并导出。')}</p><button disabled={working} onClick={() => downloadConversionReceipt(receipt.id)}>{t('Download receipt JSON', '下载回执 JSON')}</button></>}
           </div>
         </details>
       })}

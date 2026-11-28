@@ -11,7 +11,15 @@ python apps/labs/build.py dist/labs
 python -m http.server 18767 --bind 127.0.0.1 --directory dist/labs
 ```
 
-Open http://127.0.0.1:18767. Use the range control or its labelled buttons to change stages. In the example workbench, select another order to update the record on the sample card as well. The support form can download a plain-text brief locally. The page has no backend or account requirement.
+Open http://127.0.0.1:18767. Use the range control or its labelled buttons to change stages. In the example workbench, select another order to update the record on the sample card as well. The page has no backend or account requirement.
+
+The installed DataKit version must match the checkout's `pyproject.toml`. If the builder reports a mismatch, install the matching checkout in the environment before building. This keeps the page and its generated example receipt labelled with the engine version in use.
+
+Open **用散点图核对订单处理范围** to change the order-status filter and inspect the matching rows, finite pairs, and sampled points. The build creates `scatter_orders.csv` and uses DataKit's scatter analysis on those exact bytes. Import the download in DataKit, filter the same status, and verify the counts in the chart caption, PNG or SVG export, and chart data JSON.
+
+Open **核对格式转换预览和交付文件** to compare the five sampled files with all eight outputs. The page uses the workbench's preview reader and conversion writer and supplies the input CSVs and expected per-file digests. Reproduce the mapping in DataKit, compare the conversion receipt, and follow the recovery steps after a failed preview or interrupted export.
+
+Start a file diagnosis brief from the seven-order case or a workflow brief from the monthly case. The selected service and case follow the visitor into the form. The plain-text download includes the case anchor and DataKit version, plus the task, desired outcome, and acceptance conditions. Format, batch size, frequency, operating environment, and target date can be recorded when known. The form generates the file in the browser without sending the contents.
 
 ## Build for public source or a release
 
@@ -26,6 +34,8 @@ Use the same source snapshot as the project links. To publish a release, check o
 | `maintainer_url` | HTTPS public profile |
 | `contact_email` | Verified independent Labs technical-service address, when available |
 
-Run `python apps/labs/build.py dist/labs --identity PATH` and publish the generated files. Confirm that logged-out visitors can download the example CSV and template. For a release, also verify public wheel and checksum downloads. Check the private vulnerability report button on GitHub. When the independent technical address is configured, visitors can email a brief. Agree on a private channel before requesting sample data.
+Run `python apps/labs/build.py dist/labs --identity PATH` and publish the generated files. Confirm that logged-out visitors can download the example CSV and template. For a release, also verify public wheel and checksum downloads. Check the private vulnerability report button on GitHub.
+
+Once the independent technical inbox is configured, the brief form offers **打开邮件草稿**. A short brief opens in the visitor's mail client with its case and version in the body. A long brief is saved as a complete text file, and the draft asks the visitor to attach it. Visitors review and send their own email. Verify the address can receive an external synthetic inquiry before publishing it. Agree on a private channel before requesting sample data.
 
 The build copies the project license, synthetic example, and reference benchmark alongside the page. Operational files, private drafts, workspace data, and the HANZIVA trade website are stored elsewhere.

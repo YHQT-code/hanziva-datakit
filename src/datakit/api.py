@@ -518,6 +518,84 @@ def write_conversion_files(frames, settings, directory, *, cancel_event=None, pr
     return archive
 
 
+def preview_conversion_files(source_frames, settings, *, cancel_event, scratch_root):
+    """Plan conversion files and read back bounded samples through the output format."""
+    format_name = str(settings.get("format", "csv")).lower()
+    formula_safe = settings.get("formula_safe") is True
+    split = settings.get("split_rows") or 0
+    if split and sum(max(1, math.ceil(frame.height / split)) for _, frame in source_frames) > 500:
+        raise ValueError("Choose a larger split size to create at most 500 files.")
+    outputs = []
+    output_previews = []
+    oversized_samples = []
+    warnings = []
+    used_names = set()
+    output_encoding = str(settings.get("encoding") or "utf-8")
+    output_delimiter = settings.get("delimiter") or None
+    for name, frame in source_frames:
+        if cancel_event.is_set():
+            raise InterruptedError('Conversion cancelled.')
+        if format_name in {'csv', 'tsv', 'json', 'jsonl'}:
+            check_text_encoding(frame, output_encoding)
+        details = conversion_info(frame, format_name, split_rows=split)
+        warnings.extend(f"{name} · {warning}" if len(source_frames) > 1 else warning for warning in details["warnings"])
+        if formula_safe:
+            warnings.extend(
+                f"{name} · {warning}" if len(source_frames) > 1 else warning
+                for warning in formula_safe_warnings(frame)
+            )
+        stem = Path(filename(name)).stem
+        parts = split_rows(frame, split) if split else (frame,)
+        for index, part in enumerate(parts, start=1):
+            if cancel_event.is_set():
+                raise InterruptedError('Conversion cancelled.')
+            suffix = f"-{index:03d}" if split else ""
+            candidate = conversion_filename(stem, suffix, format_name, used_names)
+            outputs.append({"name": candidate, "rows": part.height, "columns": part.width})
+            # Show values after the actual target writer and reader have processed
+            # a small sample. This catches format-specific changes (for example,
+            # spreadsheet-safe prefixes, JSON scalar coercions, and XLSX cell
+            # limits) that a source-frame preview cannot reveal.
+            if len(outputs) <= 5:
+                preview_frame = part.head(5)
+                if preview_frame.estimated_size() > MAX_CONVERSION_SAMPLE_BYTES:
+                    oversized_samples.append(candidate)
+                    continue
+                preview_path = temporary_directory("conversion-preview", scratch_root) / candidate
+                try:
+                    export_file(
+                        preview_frame, preview_path, format=format_name, encoding=output_encoding,
+                        delimiter=output_delimiter, allow_lossy=True, formula_safe=formula_safe,
+                        max_bytes=MAX_CONVERSION_SAMPLE_BYTES,
+                    )
+                    parsed = read_file(
+                        preview_path, selection="Data" if format_name == "xlsx" else None,
+                        encoding=output_encoding if format_name in {"csv", "tsv", "json", "jsonl"} else None,
+                        delimiter=output_delimiter,
+                        infer_types=format_name not in {'csv', 'tsv'},
+                    )
+                    data = json_data(sample(parsed, limit=5))
+                    if len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_CONVERSION_SAMPLE_BYTES:
+                        oversized_samples.append(candidate)
+                    else:
+                        output_previews.append({"name": candidate, "preview": data})
+                except ExportSizeLimit:
+                    oversized_samples.append(candidate)
+                finally:
+                    shutil.rmtree(preview_path.parent, ignore_errors=True)
+    return {
+        "warnings": warnings,
+        "preview": output_previews[0]["preview"] if len(output_previews) == 1 else None,
+        "output_previews": output_previews,
+        "oversized_samples": oversized_samples,
+        "preview_scope": "The first five rows from each of the first five planned files are read back from a temporary export using the selected format and settings.",
+        "rows": sum(frame.height for _, frame in source_frames),
+        "columns": source_frames[0][1].width if source_frames else 0,
+        "files": outputs,
+        "archive": len(outputs) > 1 or split > 0,
+    }
+
+
 def create_app(root: Path | None = None):
     preview_secret = os.urandom(32)
 
@@ -2217,78 +2295,11 @@ def create_app(root: Path | None = None):
         if cancel_event.is_set():
             raise InterruptedError('Conversion cancelled.')
         source_frames, merge_warnings = conversion_output(source_frames, settings)
-        if split and sum(max(1, math.ceil(frame.height / split)) for _, frame in source_frames) > 500:
-            raise ValueError("Choose a larger split size to create at most 500 files.")
-        outputs = []
-        output_previews = []
-        oversized_samples = []
-        warnings = list(merge_warnings)
-        used_names = set()
-        output_encoding = str(settings.get("encoding") or "utf-8")
-        output_delimiter = settings.get("delimiter") or None
-        for name, frame in source_frames:
-            if cancel_event.is_set():
-                raise InterruptedError('Conversion cancelled.')
-            if format_name in {'csv', 'tsv', 'json', 'jsonl'}:
-                check_text_encoding(frame, output_encoding)
-            details = conversion_info(frame, format_name, split_rows=split)
-            warnings.extend(f"{name} · {warning}" if len(source_frames) > 1 else warning for warning in details["warnings"])
-            if formula_safe:
-                warnings.extend(
-                    f"{name} · {warning}" if len(source_frames) > 1 else warning
-                    for warning in formula_safe_warnings(frame)
-                )
-            stem = Path(filename(name)).stem
-            parts = split_rows(frame, split) if split else (frame,)
-            for index, part in enumerate(parts, start=1):
-                if cancel_event.is_set():
-                    raise InterruptedError('Conversion cancelled.')
-                suffix = f"-{index:03d}" if split else ""
-                candidate = conversion_filename(stem, suffix, format_name, used_names)
-                outputs.append({"name": candidate, "rows": part.height, "columns": part.width})
-                # Show values after the actual target writer and reader have processed
-                # a small sample. This catches format-specific changes (for example,
-                # spreadsheet-safe prefixes, JSON scalar coercions, and XLSX cell
-                # limits) that a source-frame preview cannot reveal.
-                if len(outputs) <= 5:
-                    preview_frame = part.head(5)
-                    if preview_frame.estimated_size() > MAX_CONVERSION_SAMPLE_BYTES:
-                        oversized_samples.append(candidate)
-                        continue
-                    preview_path = temporary_directory("conversion-preview", scratch_root) / candidate
-                    try:
-                        export_file(
-                            preview_frame, preview_path, format=format_name, encoding=output_encoding,
-                            delimiter=output_delimiter, allow_lossy=True, formula_safe=formula_safe,
-                            max_bytes=MAX_CONVERSION_SAMPLE_BYTES,
-                        )
-                        parsed = read_file(
-                            preview_path, selection="Data" if format_name == "xlsx" else None,
-                            encoding=output_encoding if format_name in {"csv", "tsv", "json", "jsonl"} else None,
-                            delimiter=output_delimiter,
-                            infer_types=format_name not in {'csv', 'tsv'},
-                        )
-                        data = json_data(sample(parsed, limit=5))
-                        if len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_CONVERSION_SAMPLE_BYTES:
-                            oversized_samples.append(candidate)
-                        else:
-                            output_previews.append({"name": candidate, "preview": data})
-                    except ExportSizeLimit:
-                        oversized_samples.append(candidate)
-                    finally:
-                        shutil.rmtree(preview_path.parent, ignore_errors=True)
-        return json_data({
-            "warnings": warnings,
-            "preview": output_previews[0]["preview"] if len(output_previews) == 1 else None,
-            "output_previews": output_previews,
-            "oversized_samples": oversized_samples,
-            "preview_scope": "The first five rows from each of the first five planned files are read back from a temporary export using the selected format and settings.",
+        preview = preview_conversion_files(source_frames, settings, cancel_event=cancel_event, scratch_root=scratch_root)
+        return json_data(preview | {
+            "warnings": merge_warnings + preview["warnings"],
             "input_versions": input_versions,
             "preview_token": preview_token('conversion', 'batch', conversion_settings(settings), input_versions),
-            "rows": sum(frame.height for _, frame in source_frames),
-            "columns": source_frames[0][1].width if source_frames else 0,
-            "files": outputs,
-            "archive": len(outputs) > 1 or split > 0,
         })
 
     @app.post("/api/convert/preview")
