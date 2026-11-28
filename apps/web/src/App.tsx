@@ -6,9 +6,11 @@ import {
   Sparkles, Sun, Table2, Trash2, Undo2, Upload, Workflow, X,
 } from 'lucide-react'
 import Browser, { typeMark } from './Browser'
+import DeliveryVerificationDialog from './DeliveryVerificationDialog'
 import HistoryCleanupDialog from './HistoryCleanupDialog'
 import ImportDialog, { readImportDraft } from './ImportDialog'
 import InspectorFields from './InspectorFields'
+import TaskHistoryDialog from './TaskHistoryDialog'
 import Tools from './Tools'
 import { display, request, type Dataset, type Field, type History, type Lang } from './client'
 import { wrapDialogTab } from './dialogKeyboard'
@@ -74,9 +76,12 @@ export default function App() {
   const [catalogMenu, setCatalogMenu] = useState(false)
   const [workspaceMenu, setWorkspaceMenu] = useState(false)
   const [historyCleanup, setHistoryCleanup] = useState(false)
+  const [taskHistory, setTaskHistory] = useState(false)
+  const [deliveryVerification, setDeliveryVerification] = useState(false)
   const [storage, setStorage] = useState<StorageStatus>()
   const [storageError, setStorageError] = useState('')
   const [recovery, setRecovery] = useState<WorkspaceRecovery>()
+  const [version, setVersion] = useState<string>()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [working, setWorking] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
@@ -127,6 +132,7 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController()
     void request<WorkspaceRecovery>('/workspace/recovery', undefined, 'GET', controller.signal).then(setRecovery).catch(() => {})
+    void request<{version: string}>('/version', undefined, 'GET', controller.signal).then(result => setVersion(result.version)).catch(() => {})
     return () => controller.abort()
   }, [])
   useEffect(() => {document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'; writeLocal('datakit.locale', lang)}, [lang])
@@ -459,6 +465,8 @@ export default function App() {
         <button className="icon-button" aria-label={t('Switch color theme', '切换主题')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}</button>
         <div className="menu-anchor"><button ref={workspaceMenuButton} className="icon-button" aria-label={t('Workspace backup and restore', '工作区备份与恢复')} aria-expanded={workspaceMenu} disabled={working} onClick={toggleWorkspaceMenu}><Database size={16}/></button>
           {workspaceMenu && <div className="mini-menu workspace-menu"><button disabled={working} onClick={() => void backupWorkspace()}><Download size={14}/>{t('Download workspace backup', '下载工作区备份')}</button><button disabled={working} onClick={chooseWorkspaceRestore}><Upload size={14}/>{t('Restore from backup', '从备份恢复')}</button>
+            <button onClick={() => {setWorkspaceMenu(false); setTaskHistory(true)}}><HistoryIcon size={14}/>{t('Workspace task history', '工作区任务历史')}</button>
+            <button onClick={() => {setWorkspaceMenu(false); setDeliveryVerification(true)}}><ShieldCheck size={14}/>{t('Verify delivery ZIP', '核验交付 ZIP')}</button>
             <button disabled={working || (!datasets.length && !storage?.pending_history_files)} onClick={() => {setWorkspaceMenu(false); setHistoryCleanup(true)}}><HistoryIcon size={14}/>{t('Clean up undo snapshots', '清理撤销快照')}</button>
             {storage && <div className="workspace-recovery-note"><strong>{t('Storage', '存储')}</strong><p>{t('Current snapshots', '当前快照')}：{sizeLabel(storage.current_bytes)}<br />{t('Other history snapshots', '其他历史快照')}：{sizeLabel(storage.history_bytes)}<br />{t('Free disk space', '磁盘可用空间')}：{sizeLabel(storage.free_bytes)}<br />{t('Snapshot count', '快照数量')}：{storage.snapshot_count}</p>{storage.missing_snapshots > 0 && <p role="alert">{t(`${storage.missing_snapshots} referenced snapshots are missing or inaccessible.`, `${storage.missing_snapshots} 个已引用快照缺失或无法访问。`)}</p>}<p>{t('Editing after undo removes the redo branch. Removing a dataset removes its snapshots.', '撤销后再编辑会删除重做分支；移除数据集会删除其快照。')}</p></div>}
             {storage && storage.pending_history_files > 0 && <p className="workspace-recovery-note" role="status">
@@ -593,13 +601,21 @@ export default function App() {
       <span className="footer-summary"><Database size={13}/>{datasets.length} {t(datasets.length === 1 ? 'dataset' : 'datasets', '个数据集')}{dataset && ' / ' + dataset.rows.toLocaleString() + t(' rows', ' 行')}</span>
       <div className="footer-details">
         <a href="/third-party-notices.txt" target="_blank" rel="noreferrer">{t('Third-party licenses', '第三方许可')}</a>
-        <span className="version">v0.1.0</span>
+        {version && <span className="version">v{version}</span>}
       </div>
     </footer>
     {dragging && <div className="drop-overlay"><CloudUpload size={38}/><strong>{t('Drop files to import', '松开以导入文件')}</strong></div>}
     {importFiles && <ImportDialog files={importFiles} lang={lang} onDone={imported} onClose={() => setImportFiles(undefined)}/>}
     {historyCleanup && <HistoryCleanupDialog datasets={datasets} selected={dataset?.id} pendingFiles={storage?.pending_history_files ?? 0}
       lang={lang} onClose={closeHistoryCleanup} onCleaned={historyCleaned} />}
+    {taskHistory && <TaskHistoryDialog lang={lang} onClose={() => {
+      setTaskHistory(false)
+      requestAnimationFrame(() => workspaceMenuButton.current?.focus())
+    }} />}
+    {deliveryVerification && <DeliveryVerificationDialog lang={lang} onClose={() => {
+      setDeliveryVerification(false)
+      requestAnimationFrame(() => workspaceMenuButton.current?.focus())
+    }} />}
     <div className="visually-hidden" role="status" aria-atomic="true">{notice}</div>
     {notice && <div className="toast">{notice}<button className="bare" onClick={() => setNotice('')} aria-label={t('Dismiss', '关闭提示')}><X size={15}/></button></div>}
     {confirmDelete && <dialog ref={deleteDialog} className="dialog edit-dialog" aria-labelledby={deleteTitle} onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); if (!working) closeDelete()}}>

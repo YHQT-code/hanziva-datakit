@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Recover cleaning and pipeline receipts from the workspace menu after reconnecting or restarting. Re-download a pipeline delivery from its retained output revision, even after subsequent edits.
+- Replaying a pipeline apply request with the same task ID and settings returns the original receipt.
+- Verify a received delivery ZIP locally in the workbench or with `datakit verify-delivery`, including output bytes, row count, serialized fields and Parquet types.
+- Load portable quality rules, record the scanned import and saved rule version in a report, and reproduce checks and source locations from the original file with the CLI.
+- Export chart data with its source revision, settings and sample scope. Give PNG and SVG charts readable captions and accessible SVG descriptions.
+- Show how many conversion files and rows were sampled, then return a receipt for the files actually written with sizes and checksums.
+
 ## 0.1.0
 
 - Local workbench and persistent dataset catalog with immutable revision snapshots.

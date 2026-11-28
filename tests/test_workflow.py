@@ -742,6 +742,8 @@ def test_pipeline_rechecks_inputs_at_enqueue(tmp_path, monkeypatch):
 
 
 def test_pipeline_job_uses_frozen_secondary_input_revision(tmp_path):
+    from datakit import __version__
+
     workspace = Workspace(tmp_path / "workspace")
     primary = workspace.add("primary.parquet", pl.DataFrame({"id": [1]}))
     secondary = workspace.add("secondary.parquet", pl.DataFrame({"id": [2]}))
@@ -765,11 +767,14 @@ def test_pipeline_job_uses_frozen_secondary_input_revision(tmp_path):
             "steps": [{"op": "append", "other_id": secondary["id"]}],
             "options": {"version": 1, "profile": False},
         }))
-        response = client.post(f"/api/datasets/{primary['id']}/pipeline", json={
+        apply_path = f"/api/datasets/{primary['id']}/pipeline"
+        submitted = {
+            "task_id": "a" * 32,
             "revision": primary["revision"], "preview": False, "input_versions": fresh_preview["input_versions"], "preview_token": fresh_preview["preview_token"],
             "steps": [{"op": "append", "other_id": secondary["id"]}],
             "options": {"version": 1, "profile": False},
-        })
+        }
+        response = client.post(apply_path, json=submitted)
         assert response.status_code == 202, response.text
         task = response.json()
         assert task["state"] in {"queued", "running", "succeeded"}
@@ -797,9 +802,30 @@ def test_pipeline_job_uses_frozen_secondary_input_revision(tmp_path):
             "format": "csv", "revision": task["result"]["dataset"]["revision"],
         }).status_code == 409
     with TestClient(create_app(tmp_path / "workspace")) as restarted:
-        recovered = payload(restarted.get(f"/api/pipeline-jobs/{task['id']}"))
+        recovered = payload(restarted.post(apply_path, json=submitted))
+        assert recovered["id"] == submitted["task_id"]
         assert recovered["state"] == "succeeded"
         assert recovered["result"]["dataset"]["revision"] == 1
+        assert restarted.post(apply_path, json=submitted | {"steps": []}).status_code == 409
+        receipt, = payload(restarted.get("/api/jobs"))
+        assert receipt["id"] == recovered["id"] and receipt["state"] == "succeeded"
+        assert receipt["input_versions"] == fresh_preview["input_versions"]
+        assert receipt["output_revision"] == 1 and receipt["can_download_delivery"]
+        download = payload(restarted.post(f"/api/pipeline-jobs/{receipt['id']}/delivery"))
+        archive = restarted.get(f"/api/convert/downloads/{download['download_token']}")
+        assert archive.is_success
+        with ZipFile(BytesIO(archive.content)) as package:
+            manifest = json.loads(package.read("manifest.json"))
+            output = package.read(manifest["output"]["path"])
+            assert manifest["result_revision"] == 1 and manifest["run_engine_version"] == __version__
+            assert sha256(output).hexdigest() == manifest["output"]["sha256"]
+            assert pl.read_parquet(BytesIO(output))["id"].to_list() == [1, 3]
+        current = workspace.get(primary["id"])
+        previous = workspace.move(primary["id"], current["revision"], -1)
+        before_pipeline = workspace.move(primary["id"], previous["revision"], -1)
+        replacement = pl.DataFrame({"id": [5]})
+        workspace.commit(primary["id"], before_pipeline["revision"], replacement, {"op": "edit"})
+        assert restarted.post(f"/api/pipeline-jobs/{receipt['id']}/delivery").status_code == 404
 
 
 def test_cleaning_job_cancels_before_commit_and_recovers_its_committed_receipt(tmp_path, monkeypatch):
@@ -869,6 +895,10 @@ def test_cleaning_job_cancels_before_commit_and_recovers_its_committed_receipt(t
         assert job["result"]["dataset"]["revision"] == 1
         assert restarted.post(path, json=submitted | {"step": {"op": "drop_missing"}}).status_code == 409
         assert workspace.get(dataset["id"])["revision"] == 1
+        receipts = payload(restarted.get("/api/jobs"))
+        assert [(receipt["id"], receipt["kind"], receipt["state"]) for receipt in receipts] == [
+            (completed, "cleaning", "succeeded"), (cancelled, "cleaning", "cancelled"),
+        ]
 
 
 def test_pipeline_restart_marks_uncommitted_task_failed(tmp_path):
@@ -1458,6 +1488,50 @@ def test_cli_pipeline_and_chart_aggregates(tmp_path):
     assert analyze(frame, {"mode": "boxplot", "y": "amount"})["rows"][0]["median"] == 999.5
 
 
+def test_delivery_verifies_a_real_cli_archive_and_rejects_mismatches(tmp_path):
+    from pathlib import Path
+
+    template = Path(__file__).resolve().parents[1] / 'examples' / 'import_edge_cases.pipeline.json'
+    delivery = tmp_path / 'orders.zip'
+    runner = CliRunner()
+    generated = runner.invoke(app, ['run', str(template), '--delivery', str(delivery)])
+    assert generated.exit_code == 0, generated.output
+    with ZipFile(delivery) as package:
+        manifest = json.loads(package.read('manifest.json'))
+        data = package.read(manifest['output']['path'])
+    checksum = manifest['output']['sha256']
+    checked = runner.invoke(app, ['verify-delivery', str(delivery), '--expected-output-sha256', checksum.upper()])
+    assert checked.exit_code == 0, checked.output
+    result = json.loads(checked.stdout)
+    assert result['checks'] == {
+        'rows': 7, 'field_names': 'matched', 'field_types': 'matched',
+        'sha256': sha256(data).hexdigest(), 'expected_sha256_matched': True,
+    }
+    assert result['manifest']['template']['file_sha256'] == sha256(template.read_bytes()).hexdigest()
+
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        files = {'file': ('orders.zip', delivery.read_bytes(), 'application/zip')}
+        received = payload(client.post('/api/deliveries/verify', files=files))
+        assert received['manifest'] == manifest and received['checks']['rows'] == 7
+        rejected = client.post('/api/deliveries/verify', files=files, data={'expected_sha256': '0' * 64})
+        assert rejected.status_code == 400 and rejected.json()['error']['code'] == 'delivery_invalid'
+
+    altered = tmp_path / 'altered.zip'
+    output = manifest['output']
+    for change, content, expected_error in (
+        ({}, b'X' + data[1:], 'SHA-256'),
+        ({'rows': 8}, data, 'row count'),
+        ({'fields': [output['fields'][0] | {'type': 'Float64'}, *output['fields'][1:]]}, data, 'field types'),
+    ):
+        with ZipFile(altered, 'w') as package:
+            package.writestr('manifest.json', json.dumps(manifest | {'output': output | change}))
+            package.writestr(output['path'], content)
+        rejected = runner.invoke(app, ['verify-delivery', str(altered)])
+        assert rejected.exit_code == 2, rejected.output
+        details = json.loads(rejected.stderr)
+        assert details['code'] == 'delivery_invalid' and expected_error in details['error']
+
+
 def test_cli_pipeline_output_override_retains_settings_and_prevents_overwrite(tmp_path, monkeypatch):
     examples = tmp_path / 'examples'
     examples.mkdir()
@@ -1678,11 +1752,20 @@ def test_conversion_preview_matches_merged_split_download(tmp_path):
         pinned_options = options | {"input_versions": preview["input_versions"], "preview_token": preview["preview_token"]}
         response = client.post("/api/convert", json=pinned_options)
         assert response.status_code == 400
-        response = client.post("/api/convert", json=pinned_options | {"allow_lossy": True})
+        receipt = payload(client.post("/api/convert", json=pinned_options | {"allow_lossy": True, "delivery": "download"}))
+        response = client.get(f"/api/convert/downloads/{receipt['download_token']}")
         assert response.is_success
+        assert receipt['bytes'] == len(response.content)
+        manifest = receipt['manifest']
+        assert manifest['settings']['field_mappings'] is None and manifest['settings']['allow_lossy'] is True
+        assert [item['name'] for item in manifest['input_versions']] == ['one.csv', 'two.csv']
+        assert [item['revision'] for item in manifest['input_versions']] == [0, 0]
         with ZipFile(BytesIO(response.content)) as archive:
             assert archive.namelist() == [item["name"] for item in preview["files"]]
             assert archive.read(archive.namelist()[0]).decode().splitlines() == ["id", "1", "2"]
+            for planned, written in zip(preview['files'], manifest['files'], strict=True):
+                member = archive.read(written['name'])
+                assert written == planned | {'bytes': len(member), 'sha256': sha256(member).hexdigest()}
         workspace = Workspace(tmp_path / "workspace")
         record = workspace.get(identifiers[0])
         changed = workspace.frame(record["id"], record["revision"]).with_columns(pl.lit("changed").alias("id"))
@@ -1885,6 +1968,50 @@ def test_cli_diff_pages_and_writes_all_changes_without_overwrite(tmp_path):
     ])
     assert retry.exit_code == 2
     assert len(output.read_text().splitlines()) == 2
+
+
+def test_quality_report_reproduces_saved_rules_and_original_file_line(tmp_path):
+    from pathlib import Path
+
+    fixtures = Path(__file__).resolve().parents[1] / 'examples'
+    original = fixtures / 'import_edge_cases.csv'
+    template = json.loads((fixtures / 'import_edge_cases.pipeline.json').read_text())
+    rules = template['rules']
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        staged = payload(client.post('/api/uploads', files={'file': (original.name, original.read_bytes())}))
+        imported = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=template['input_options']))
+        route = f"/api/datasets/{imported['id']}"
+        saved = payload(client.post('/api/quality-rule-sets', json={
+            'name': 'Order review', 'dataset_id': imported['id'], 'revision': 0, 'rules': rules, 'weights': {},
+        }))
+        scan = {'revision': 0, 'rules': rules, 'rule_set': {'id': saved['id'], 'version': 1}}
+        result = payload(client.post(route + '/quality', json=scan))
+        assert result['score'] == 96.19 and result['source']['is_import_snapshot'] is True
+        assert result['rule_set'] == {'id': saved['id'], 'name': 'Order review', 'version': 1}
+        assert client.post(route + '/quality', json=scan | {'rules': []}).status_code == 409
+        issue = next(i for i in result['issues'] if i['type'] == 'required' and i['column'] == 'event_date')
+
+    origin = result.pop('source')
+    rule_set = result.pop('rule_set')
+    engine = result.pop('engine_version')
+    for item in result['issues']:
+        item.pop('evidence_token')
+    report = tmp_path / 'quality.json'
+    report.write_text(json.dumps({'schema_version': 1, 'source': origin, 'rules': rules, 'weights': {},
+                                  'rule_set': rule_set, 'engine_version': engine, 'report': result}))
+    runner = CliRunner()
+    arguments = ['--rules', str(report), '--reproduce-report', '--issue', str(issue['id'])]
+    replayed = runner.invoke(app, ['validate', str(original), *arguments])
+    assert replayed.exit_code == 0, replayed.output
+    verified = json.loads(replayed.stdout)
+    assert verified['reproduction']['matched'] and verified['score'] == 96.19
+    assert verified['evidence']['source_locations'] == [{'row_number': 3, 'line_start': 4, 'line_end': 4}]
+    assert verified['evidence']['rows'][0][:2] == [3, '00125']
+
+    changed = tmp_path / original.name
+    changed.write_bytes(original.read_bytes().replace(b'not-a-date', b'2026-11-03'))
+    rejected = runner.invoke(app, ['validate', str(changed), *arguments])
+    assert rejected.exit_code == 2 and 'input SHA-256' in rejected.stderr
 
 
 def test_quality_issues_drill_down_and_export_complete_evidence(tmp_path):

@@ -24,7 +24,7 @@ from uuid import uuid4
 
 import polars as pl
 import polars.selectors as cs
-from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -32,9 +32,10 @@ from platformdirs import user_data_path
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import __version__
 from .analytics import ComparisonKeyError, analyze, diff, iter_diff_changes, iter_quality_issue_rows, profile, quality_issue_rows, validate
 from .cleaning import transform
-from .delivery import pipeline_identity, write_delivery
+from .delivery import pipeline_identity, verify_delivery, write_delivery
 from .downloads import DownloadCapacityError, DownloadSpool
 from .errors import error_code, error_message
 from .files import BoundedOutput, ExportSizeLimit, _format, _text_options, check_import_size, check_text_encoding, conversion_info, export_file, formula_safe_warnings, import_source_sample, inspect_file, read_file, split_rows
@@ -437,7 +438,7 @@ def conversion_filename(stem, suffix, format_name, used_names):
     return candidate
 
 
-def write_conversion_files(frames, settings, directory, *, cancel_event=None, progress_callback=None):
+def write_conversion_files(frames, settings, directory, *, cancel_event=None, progress_callback=None, receipt_files=None):
     format_name = str(settings.get("format", "csv")).lower()
     if format_name not in EXPORT_FORMATS:
         raise ValueError("Choose CSV, TSV, JSON, JSONL, XLSX or Parquet.")
@@ -471,11 +472,24 @@ def write_conversion_files(frames, settings, directory, *, cancel_event=None, pr
                 formula_safe=settings.get("formula_safe") is True, max_bytes=remaining,
             )
             paths.append(path)
-            remaining -= path.stat().st_size
+            size = path.stat().st_size
+            remaining -= size
+            if receipt_files is not None:
+                fields = settings.get('fields')
+                receipt_files.append({'name': path.name, 'rows': part.height,
+                                      'columns': len(fields) if fields else part.width, 'bytes': size})
             if progress_callback:
                 progress_callback("writing", len(paths), total)
     check_cancel()
     if len(paths) == 1 and not split:
+        if receipt_files is not None:
+            digest = hashlib.sha256()
+            with paths[0].open('rb') as member:
+                while block := member.read(1024 * 1024):
+                    check_cancel()
+                    digest.update(block)
+            receipt_files[0]['sha256'] = digest.hexdigest()
+            check_cancel()
         return paths[0]
 
     if progress_callback:
@@ -487,10 +501,15 @@ def write_conversion_files(frames, settings, directory, *, cancel_event=None, pr
         with zipfile.ZipFile(bounded, "w", compression=zipfile.ZIP_DEFLATED) as package:
             for index, path in enumerate(paths, start=1):
                 check_cancel()
+                digest = hashlib.sha256() if receipt_files is not None else None
                 with path.open("rb") as source, package.open(path.name, "w") as member:
                     while block := source.read(1024 * 1024):
                         check_cancel()
                         member.write(block)
+                        if digest is not None:
+                            digest.update(block)
+                if digest is not None:
+                    receipt_files[index - 1]['sha256'] = digest.hexdigest()
                 path.unlink()
                 if progress_callback:
                     progress_callback("packing", index, len(paths))
@@ -600,7 +619,7 @@ def create_app(root: Path | None = None):
             pipeline_executor.shutdown(wait=True, cancel_futures=True)
             server_lock.release()
 
-    app = FastAPI(title="HANZIVA DataKit", version="0.1.0", lifespan=lifespan, docs_url=None,
+    app = FastAPI(title="HANZIVA DataKit", version=__version__, lifespan=lifespan, docs_url=None,
                   openapi_url="/api/openapi.json", redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"])
 
@@ -646,6 +665,10 @@ def create_app(root: Path | None = None):
     @app.get("/api/health")
     def health():
         return {"status": "ok", "version": app.version}
+
+    @app.get('/api/version')
+    def installed_version():
+        return {'version': __version__}
 
     @app.get('/api/workspace/recovery')
     def workspace_recovery():
@@ -1163,15 +1186,23 @@ def create_app(root: Path | None = None):
 
     @app.post("/api/datasets/{identifier}/quality")
     def dataset_quality(identifier: str, options: dict = Body(default={})):
-        revision = options.get('revision')
-        if revision is None:
-            revision = workspace.get(identifier)['revision']
-        report = validate(workspace.frame(identifier, revision), options.get('rules'), options.get('weights'),
-                          include_rule_indices=True)
-        settings = settings_fingerprint([options.get('rules'), options.get('weights')])
+        rules, weights = options.get('rules'), options.get('weights')
+        saved = options.get('rule_set')
+        reference = None
+        if saved is not None:
+            if not isinstance(saved, dict) or not isinstance(saved.get('id'), str) or type(saved.get('version')) is not int or saved['version'] < 1:
+                raise ValueError('Select a saved quality rule set and version.')
+            version = workspace.quality_rule_set(saved['id'], saved['version'])
+            if settings_fingerprint([rules or [], weights or {}]) != settings_fingerprint([version['rules'], version['weights']]):
+                raise StaleRevision('The scan settings do not match the selected quality rule version.')
+            reference = {key: version[key] for key in ('id', 'name', 'version')}
+        frame, source = workspace.quality_input(identifier, options.get('revision'))
+        revision = source['dataset']['revision']
+        report = validate(frame, rules, weights, include_rule_indices=True)
+        settings = settings_fingerprint([rules, weights])
         for issue in report['issues']:
             issue['evidence_token'] = preview_token('quality-evidence', identifier, [settings, issue], revision)
-        return json_data(report | {'revision': revision})
+        return json_data(report | {'revision': revision, 'source': source, 'rule_set': reference, 'engine_version': __version__})
 
     def quality_evidence_issue(identifier, options):
         issue = options.get('scan_issue')
@@ -1498,7 +1529,7 @@ def create_app(root: Path | None = None):
                 raise ValueError("Invalid cleaning task ID.")
             request_key = settings_fingerprint([identifier, options])
             with pipeline_jobs_lock:
-                existing = replay_clean_task(job_id, request_key)
+                existing = replay_workspace_task(job_id, request_key, "cleaning")
                 if existing is not None:
                     return JSONResponse(pipeline_job_view(existing), status_code=202)
 
@@ -1507,7 +1538,7 @@ def create_app(root: Path | None = None):
         except (StaleRevision, MissingDataset):
             if background:
                 with pipeline_jobs_lock:
-                    existing = replay_clean_task(job_id, request_key)
+                    existing = replay_workspace_task(job_id, request_key, "cleaning")
                     if existing is not None:
                         return JSONResponse(pipeline_job_view(existing), status_code=202)
             raise
@@ -1606,10 +1637,10 @@ def create_app(root: Path | None = None):
                 with suppress(OSError, sqlite3.Error):
                     persist_pipeline_job(job)
 
-    def replay_clean_task(job_id, request_key):
+    def replay_workspace_task(job_id, request_key, kind):
         existing = pipeline_jobs.get(job_id) or workspace.pipeline_task(job_id)
-        if existing is not None and (existing["kind"] != "cleaning" or existing["request_key"] != request_key):
-            raise StaleRevision("This cleaning task ID was already used for a different request.")
+        if existing is not None and (existing["kind"] != kind or existing["request_key"] != request_key):
+            raise StaleRevision(f"This {kind} task ID was already used for a different request.")
         return existing
 
     def schedule_workspace_job(identifier, expected, input_versions, verify_preview, work, *,
@@ -1623,7 +1654,7 @@ def create_app(root: Path | None = None):
         }
         with pipeline_jobs_lock:
             if request_key is not None:
-                existing = replay_clean_task(job_id, request_key)
+                existing = replay_workspace_task(job_id, request_key, kind)
                 if existing is not None:
                     return JSONResponse(pipeline_job_view(existing), status_code=202)
             if workspace_restoring.is_set():
@@ -1692,9 +1723,28 @@ def create_app(root: Path | None = None):
                     with pipeline_jobs_lock:
                         pipeline_previews.pop(operation_id, None)
 
+        job_id = request.get('task_id')
+        request_key = None
+        if job_id is not None:
+            if not isinstance(job_id, str) or len(job_id) != 32 or any(char not in '0123456789abcdef' for char in job_id):
+                raise ValueError('Invalid pipeline task ID.')
+            request_key = settings_fingerprint([identifier, expected, config, request.get('input_versions'), request.get('preview_token')])
+
         def enqueue():
-            frames, versions = snapshot_for(identifier, expected, steps, number_steps=True)
-            frame = frames[identifier]
+            if request_key is not None:
+                with pipeline_jobs_lock:
+                    existing = replay_workspace_task(job_id, request_key, 'pipeline')
+                    if existing is not None:
+                        return JSONResponse(pipeline_job_view(existing), status_code=202)
+            try:
+                frames, versions = snapshot_for(identifier, expected, steps, number_steps=True)
+            except (StaleRevision, MissingDataset):
+                if request_key is not None:
+                    with pipeline_jobs_lock:
+                        existing = replay_workspace_task(job_id, request_key, 'pipeline')
+                        if existing is not None:
+                            return JSONResponse(pipeline_job_view(existing), status_code=202)
+                raise
             actual_versions = list(versions.values())
             if request.get('input_versions') != actual_versions:
                 raise StaleRevision('A pipeline input changed after preview. Preview the pipeline again before applying it.')
@@ -1706,7 +1756,7 @@ def create_app(root: Path | None = None):
 
             def work(job, report_progress):
                 result, details = run_pipeline(
-                    frame, config, lambda step: frames[input_id(step)],
+                    frames[identifier], config, lambda step: frames[input_id(step)],
                     progress_callback=report_progress, cancel_event=job['cancel_event'],
                 )
                 gate = details.get('quality_gate')
@@ -1717,10 +1767,12 @@ def create_app(root: Path | None = None):
                 details['delivery_context'] = {
                     'identity': pipeline_identity(config),
                     'inputs': [version | {'rows': frames[key].height} for key, version in versions.items()],
+                    'run_engine_version': __version__,
                 }
                 return result, details, {'op': 'pipeline', 'steps': config['steps']}
 
-            return schedule_workspace_job(identifier, expected, actual_versions, verify_preview, work)
+            return schedule_workspace_job(identifier, expected, actual_versions, verify_preview, work,
+                                          job_id=job_id, request_key=request_key)
 
         return await asyncio.to_thread(enqueue)
 
@@ -1733,6 +1785,24 @@ def create_app(root: Path | None = None):
             pending.set()
         return {'phase': 'cancelling'}
 
+    @app.get('/api/jobs')
+    def recent_workspace_jobs():
+        receipts = []
+        with pipeline_jobs_lock:
+            for task in workspace.recent_pipeline_tasks():
+                task = pipeline_jobs.get(task['id'], task)
+                receipt = pipeline_job_view(task)
+                result = receipt.pop('result') or {}
+                output = result.get('dataset') or {}
+                receipts.append(receipt | {
+                    'kind': task['kind'], 'dataset_id': task['dataset'], 'input_revision': task['revision'],
+                    'input_versions': task['input_versions'], 'output_revision': output.get('revision'),
+                    'output_rows': output.get('rows'),
+                    'can_download_delivery': task['kind'] == 'pipeline' and task['state'] == 'succeeded'
+                    and 'delivery_context' in result,
+                })
+        return receipts
+
     @app.get("/api/jobs/{job_id}")
     @app.get("/api/pipeline-jobs/{job_id}")
     def get_pipeline_job(job_id: str):
@@ -1742,6 +1812,26 @@ def create_app(root: Path | None = None):
                 raise MissingDataset("Workspace task not found or expired.")
             view = pipeline_job_view(job)
         return json_data(view)
+
+    @app.post('/api/deliveries/verify')
+    async def verify_uploaded_delivery(request: Request, file: UploadFile = File(...),
+                                       expected_sha256: str | None = Form(default=None)):
+        def verify(*, cancel_event):
+            def check_cancel():
+                if cancel_event.is_set():
+                    raise InterruptedError('Delivery verification cancelled.')
+            if file.file.seek(0, os.SEEK_END) > MAX_CONVERSION_OUTPUT_BYTES:
+                raise ProcessingLimit('Choose a delivery ZIP of 512 MiB or less.')
+            file.file.seek(0)
+            return verify_delivery(file.file, expected_sha256=expected_sha256,
+                                   max_output_bytes=MAX_CONVERSION_OUTPUT_BYTES, check_cancel=check_cancel)
+
+        try:
+            result = await run_cancelable(request, verify, slots=conversion_slots,
+                                          slot_error='Two conversion or verification tasks are already running. Retry when one finishes.')
+            return Response(status_code=499) if result is None else result
+        finally:
+            await file.close()
 
     @app.post('/api/pipeline-jobs/{job_id}/delivery')
     async def pipeline_delivery(job_id: str, request: Request):
@@ -1765,10 +1855,11 @@ def create_app(root: Path | None = None):
             def check_cancel():
                 if cancel_event.is_set():
                     raise InterruptedError('Delivery export cancelled.')
-            frame = workspace.frame(output['id'], output['revision'])
+            frame = workspace.pipeline_output_frame(output['id'], job_id, output['revision'])
             check_cancel()
             write_delivery(archive, frame, settings, inputs=context['inputs'],
-                           identity=context['identity'] | {'result_revision': output['revision']},
+                           identity=context['identity'] | {'result_revision': output['revision'],
+                                                           'run_engine_version': context.get('run_engine_version')},
                            result=result, max_bytes=MAX_CONVERSION_OUTPUT_BYTES, check_cancel=check_cancel)
             return archive
 
@@ -1847,11 +1938,13 @@ def create_app(root: Path | None = None):
 
         with ExitStack() as snapshots:
             plans = []
+            labels = {}
             merged_names = set()
             for identifier in ids:
                 check_cancel()
                 item = workspace.get(identifier)
                 source, snapshot = snapshots.enter_context(workspace.open_analysis_input(identifier, by_id[identifier]))
+                labels[identifier] = item['name']
                 names = source.collect_schema().names()
                 mapping = mappings.get(identifier, {})
                 if not isinstance(mapping, dict) or any(not isinstance(key, str) or not isinstance(value, str) or not value.strip() for key, value in mapping.items()):
@@ -1887,7 +1980,7 @@ def create_app(root: Path | None = None):
                 if decoded > MAX_PROCESSING_BYTES:
                     raise ProcessingLimit('Conversion inputs exceed the processing size limit. Select fewer fields or datasets.')
                 frames.append((name, frame))
-        return frames, [{"id": identifier, "revision": by_id[identifier]} for identifier in ids]
+        return frames, [{"id": identifier, "revision": by_id[identifier]} for identifier in ids], labels
 
     def conversion_output(frames, settings):
         if not settings.get('merge'):
@@ -1947,7 +2040,7 @@ def create_app(root: Path | None = None):
 
         def convert_files(*, cancel_event):
             report('loading')
-            frames, versions = conversion_sources(settings, ids, cancel_event)
+            frames, versions, labels = conversion_sources(settings, ids, cancel_event)
             token = preview_token('conversion', 'batch', conversion_settings(settings), versions)
             if not matches_preview(settings.get('preview_token'), token):
                 raise StaleRevision("Conversion settings or inputs changed after preview. Preview again before exporting.")
@@ -1956,8 +2049,15 @@ def create_app(root: Path | None = None):
             frames, merge_warnings = conversion_output(frames, settings)
             if merge_warnings and settings.get("allow_lossy") is not True:
                 raise ValueError("Merging fields with different types may change values. Preview the merge and explicitly accept the warning to continue.")
-            return write_conversion_files(frames, settings | {'fields': None}, placeholder.parent,
-                                          cancel_event=cancel_event, progress_callback=report)
+            files = [] if delivery == 'download' else None
+            path = write_conversion_files(frames, settings | {'fields': None}, placeholder.parent,
+                                          cancel_event=cancel_event, progress_callback=report, receipt_files=files)
+            return path, {
+                'schema_version': 1, 'engine_version': __version__,
+                'input_versions': [entry | {'name': labels[entry['id']]} for entry in versions],
+                'settings': conversion_settings(settings) | {'allow_lossy': settings.get('allow_lossy') is True},
+                'files': files,
+            }
 
         cancel_event = Event()
         if operation_id:
@@ -1983,9 +2083,10 @@ def create_app(root: Path | None = None):
                     conversion_progress.pop(operation_id, None)
             if result is None:
                 return Response(status_code=499)
-            conversion_downloads.set_output(reservation, result)
+            path, manifest = result
+            conversion_downloads.set_output(reservation, path)
             if delivery == "download":
-                receipt = {"download_token": reservation, "filename": result.name, "bytes": result.stat().st_size}
+                receipt = {"download_token": reservation, "filename": path.name, "bytes": path.stat().st_size, "manifest": manifest}
                 conversion_downloads.publish(reservation)
                 handed_off = True
                 return receipt
@@ -2044,7 +2145,7 @@ def create_app(root: Path | None = None):
         split = settings.get("split_rows") or 0
         if type(split) is not int or split < 0:
             raise ValueError("Rows per file must be a positive integer.")
-        source_frames, input_versions = conversion_sources(settings, ids, cancel_event)
+        source_frames, input_versions, _ = conversion_sources(settings, ids, cancel_event)
         if cancel_event.is_set():
             raise InterruptedError('Conversion cancelled.')
         source_frames, merge_warnings = conversion_output(source_frames, settings)

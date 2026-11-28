@@ -6,7 +6,9 @@ The public repository is [YHQT-code/hanziva-datakit](https://github.com/YHQT-cod
 2. Push the candidate and wait for `release-ready` on the exact commit. Require that check on the release branch when the repository plan supports branch protection. The workflow can also be started through **Actions → Build and verify → Run workflow**.
 3. Download the `datakit-wheel` artifact from the successful run. The build uses the checked-out commit time for the wheel timestamps and adds a sibling `.sha256` file. Verify the downloaded directory with `python scripts/wheel_checksum.py verify dist`.
 4. Tag the verified commit. Attach the wheel and checksum from that run to the GitHub release. Include the tested Python and OS matrix and link the changelog, format compatibility, and upgrade notes.
-5. Confirm GitHub private vulnerability reporting is enabled before announcing the public repository. Verify the maintainer profile and technical-service contact, then build the [HANZIVA Labs project page](labs-project-page.md) from the release tag.
+5. Confirm the maintainer profile, issue reporting, and GitHub private vulnerability reporting. Build the [HANZIVA Labs project page](labs-project-page.md) from the release tag. Publish the technical-service contact when the independent inbox is ready to receive requests.
+
+For a stable release, have an independent user install the candidate and follow the [seven-order walkthrough](edge-case-walkthrough.md) through export. Record their platform, result and any blocker. This check can run while the candidate completes CI. Confirm the representative keyboard and screen reader workflows on supported platforms before describing their accessibility support.
 
 The wheel check matrix verifies the checksum before installation and checks bundled JavaScript, CSS and third-party notices. It then runs the seven-order pipeline through the installed workbench and CLI, compares the resulting Parquet schema and values, and verifies that a failed CLI quality gate exits with status 3 and creates no output. The Docker check imports and reads a small sample, restarts the container, then replaces it with a new container using the same named volume. Each container must be able to read the same rows. A separate smoke run uses Docker's `--network none` to check the installed workbench and CLI with only loopback networking.
 
@@ -23,3 +25,9 @@ Chrome 158 at 390 px verified the mobile navigation dialog, entry through the fi
 With macOS VoiceOver temporarily enabled, desktop Safari exposed the sample cell's field, row and value. Enter opened the named editor and focused its Value field. Escape returned focus to the original cell. VoiceOver was restored to off after the check. Spoken output still needs direct confirmation because the automation could not access the system caption panel or audio. NVDA verification remains pending.
 
 The local records above apply to their original builds. Use the release's own Actions run and attachment checksums when evaluating its support.
+
+## Browser verification after 0.1.0
+
+Firefox 159.0 on macOS 27.2.1 arm64 ran the seven-order walkthrough from the workbench during development of `3c48510`. The run covered explicit import types, source line 4, pipeline preview and apply, a page reload, opening the task receipt by keyboard, and returning focus to the workspace menu with Escape. The ZIP downloaded from the receipt contained revision 1 with seven rows. Its Parquet SHA-256 matched the manifest, and the two corrected fields, large exact decimal, null and empty string matched the walkthrough.
+
+Firefox ran headless with its application-data path redirected to an empty temporary directory for that process. The existing cached browser was reused. The default direct launch failed with “Could not find profile folder” on this host. [Mozilla's startup issue](https://bugzilla.mozilla.org/show_bug.cgi?id=2062988) describes this symptom on macOS.

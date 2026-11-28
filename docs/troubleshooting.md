@@ -21,6 +21,7 @@ Open http://127.0.0.1:18765. Node.js is needed to build the web assets from sour
 | Import reports a decoding error | Select the file's actual encoding in the import preview. Automatic text detection is heuristic. |
 | An import preview expired | Staged uploads expire after 60 minutes. Select the source file again. |
 | An operation says the dataset changed | Refresh the displayed dataset, rerun its preview, and apply against the new revision. This prevents applying a stale preview. |
+| A cleaning or pipeline request lost its connection | Open **Workspace task history** from the workspace menu. Check whether it finished and which revisions it used before applying again. A completed pipeline's delivery can be downloaded again while its output snapshot is still retained. |
 | Import preview or export stops for lack of disk space | Check free space in the system temporary directory and workspace volume. Staged source files have a 1 GiB total cap; parsed import caches are best-effort and capped at 512 MiB. A failed optional cache write does not block import. |
 | A workspace write fails because the disk is full or a directory is unwritable | Free space or restore write access and retry the operation. A failed snapshot write leaves the previous revision and redo history available. The next startup attempts to remove incomplete snapshot files. |
 | A workspace snapshot is unavailable | Open History to see which snapshots are missing or have damaged file headers. Undo and Redo skip snapshots with unreadable metadata and report how many were skipped. If no usable history remains, restore a verified backup. When a missing or unreadable snapshot prevents a safety archive, DataKit preserves the previous workspace directory beside the active workspace. |
@@ -68,6 +69,7 @@ Use [GitHub private vulnerability reporting](https://github.com/YHQT-code/hanziv
 - 编码错误：在导入预览中选择文件的实际编码。自动检测属于启发式判断。
 - 导入预览过期：暂存上传 60 分钟后过期，请重新选择源文件。
 - 提示数据集已变化：刷新数据集，重新预览并基于新版本应用，避免使用旧预览。
+- 清洗或流水线中途断开：从工作区菜单打开**工作区任务历史**，重新应用前确认任务是否已完成以及所用版本。只要输出快照仍保留，就能重新下载已完成流水线的交付 ZIP。
 - 磁盘空间不足：检查系统临时目录和工作区所在磁盘的可用空间。暂存来源文件合计上限为 1 GiB；解析缓存尽力写入且总量上限 512 MiB。缓存写入失败不会阻止导入。
 - 工作区快照不可用：打开历史，查看缺失或文件头损坏的快照。撤销和重做会跳过元数据不可读的快照并显示数量。没有可用历史时，可恢复已验证的备份。若缺失或不可读的快照导致无法创建安全 ZIP，DataKit 会保留原工作区目录并显示其名称。
 - 备份无法恢复：保留原 ZIP 不变，并恢复到新建或空目录。DataKit 会在替换工作区前验证 catalog 和快照校验值。

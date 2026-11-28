@@ -119,7 +119,9 @@ datakit schema
 
 `datakit run --output PATH` 可指定导出位置，同时保留模板的导出设置。相对路径以当前目录为准。[导入与流水线示例](docs/edge-case-walkthrough.md)列出了工作台和 CLI 的预期结果。
 
-格式差异、安装升级与故障诊断见[兼容与支持指南](docs/format-compatibility.md)和[安装排障指南](docs/troubleshooting.md)。CI 已配置 Python 3.11 和 3.12，并在 Ubuntu、macOS、Windows 运行核心与安装包 smoke 检查；此工作区无 Git remote，所以尚无远端绿灯记录。流水线 v1 JSON Schema 可通过 `datakit schema`、工作台“下载规范”或 `GET /api/pipeline/schema` 获取。其余命令、退出状态码与 SDK 示例见 [英文文档](README.md)。
+格式差异、安装升级与故障诊断见[兼容与支持指南](docs/format-compatibility.md)和[安装排障指南](docs/troubleshooting.md)。`v0.1.0` 公开预览已通过 Ubuntu、macOS 和 Windows 上 Python 3.11 与 3.12 的核心与安装包验收，发行页可下载 Wheel 与 SHA-256 校验文件。[公开预览发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.1.0)
+
+流水线 v1 JSON Schema 可通过 `datakit schema`、工作台“下载规范”或 `GET /api/pipeline/schema` 获取。其余命令、退出状态码与 SDK 示例见 [英文文档](README.md)。
 
 流水线模板的副数据源使用稳定 binding，不保存当前工作区 ID。工作台会将 binding 对应到数据集 alias；CLI 运行时用 `--bind 名称=路径` 映射本地文件，可重复指定。旧模板里的相对 `source` 路径仍可使用；主输入路径可保存在模板中，也可用 `--input` 指定。
 

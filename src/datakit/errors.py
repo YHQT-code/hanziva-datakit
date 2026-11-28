@@ -6,6 +6,7 @@ import errno
 import sqlite3
 
 from .limits import ProcessingLimit
+from .delivery import DeliveryVerificationError
 from .store import MissingDataset, SnapshotUnavailable, StaleRevision
 
 
@@ -54,6 +55,8 @@ def error_code(error: BaseException) -> str:
         return "cancelled"
     if isinstance(error, ProcessingLimit):
         return "resource_limit"
+    if isinstance(error, DeliveryVerificationError):
+        return "delivery_invalid"
     storage = _storage_error(error)
     if storage is not None:
         return storage

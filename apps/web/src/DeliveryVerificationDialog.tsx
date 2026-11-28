@@ -1,0 +1,111 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { ShieldCheck } from 'lucide-react'
+import { request, type Lang } from './client'
+import { wrapDialogTab } from './dialogKeyboard'
+import { localizeError } from './errors'
+
+type Verification = {
+  manifest: {
+    engine_version?: string
+    run_engine_version?: string
+    result_revision?: number
+    inputs: Record<string, unknown>[]
+    output: {path: string; bytes: number; fields: {name: string; type: string}[]}
+  }
+  checks: {
+    rows: number
+    field_names: 'matched' | 'not_serialized'
+    field_types: 'matched' | 'declared_only'
+    sha256: string
+    expected_sha256_matched: boolean
+  }
+}
+
+export default function DeliveryVerificationDialog({lang, onClose}: {lang: Lang; onClose: () => void}) {
+  const title = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const active = useRef<AbortController | null>(null)
+  const [file, setFile] = useState<File>()
+  const [expected, setExpected] = useState('')
+  const [result, setResult] = useState<Verification>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const t = (en: string, zh: string) => lang === 'zh' ? zh : en
+
+  useEffect(() => {
+    dialog.current?.showModal()
+    return () => active.current?.abort()
+  }, [])
+
+  function close() {
+    active.current?.abort()
+    dialog.current?.close()
+    onClose()
+  }
+
+  async function verify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!file || busy) return
+    const controller = new AbortController()
+    active.current = controller
+    setBusy(true)
+    setResult(undefined)
+    setError('')
+    const data = new FormData()
+    data.append('file', file)
+    if (expected.trim()) data.append('expected_sha256', expected.trim())
+    try {
+      const current = await request<Verification>('/deliveries/verify', data, 'POST', controller.signal)
+      if (!controller.signal.aborted) setResult(current)
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(localizeError((reason as Error).message, lang))
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  const engine = result?.manifest.run_engine_version ?? result?.manifest.engine_version
+  return <dialog ref={dialog} className="dialog delivery-verification-dialog" aria-labelledby={title}
+    onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); close()}}>
+    <header><div className="dialog-icon"><ShieldCheck size={19}/></div><div>
+      <h2 id={title}>{t('Verify delivery ZIP', '核验交付 ZIP')}</h2>
+      <p>{t('Choose a DataKit delivery ZIP up to 512 MiB. Verification runs on this device.', '选择不超过 512 MiB 的 DataKit 交付 ZIP。核验在本机完成。')}</p>
+    </div></header>
+    <form onSubmit={event => void verify(event)}>
+      <div className="dialog-body delivery-verification-body">
+        <label>{t('Delivery file', '交付文件')}<input type="file" accept=".zip,application/zip" disabled={busy}
+          onChange={event => {setFile(event.currentTarget.files?.[0]); setResult(undefined); setError('')}}/></label>
+        <label>{t('Expected output SHA-256 (optional)', '预期结果 SHA-256（选填）')}
+          <input type="text" value={expected} disabled={busy} spellCheck={false}
+            onChange={event => {setExpected(event.target.value); setResult(undefined); setError('')}}/></label>
+        {busy && <p role="status">{t('Verifying delivery…', '正在核验交付…')}</p>}
+        {error && <p role="alert" className="error-banner">{error}</p>}
+        {result && <section className="task-receipt-body" aria-label={t('Verification result', '核验结果')}>
+          <p role="status"><strong>{t('Delivery verified', '交付核验通过')}</strong> · {result.checks.rows.toLocaleString()} {t('rows', '行')}</p>
+          <p>{result.checks.expected_sha256_matched ? t('The output matches the supplied SHA-256.', '实际结果与提供的 SHA-256 一致。')
+            : t('The output SHA-256 matches the manifest.', '实际结果的 SHA-256 与清单一致。')}</p>
+          <code>{result.checks.sha256}</code>
+          {typeof engine === 'string' && <p>{t('Recorded engine version', '记录的引擎版本')} {engine}</p>}
+          {typeof result.manifest.result_revision === 'number' && <p>{t('Result revision', '结果版本')} {result.manifest.result_revision}</p>}
+          <p>{result.checks.field_types === 'matched' ? t('Parquet field types match the manifest.', 'Parquet 字段类型与清单一致。')
+            : t('Field types below are the logical types recorded before export.', '下列字段类型来自导出前的逻辑结构。')}
+            {result.checks.field_names === 'not_serialized' && t(' The empty JSON output carries no field names.', ' 空 JSON 结果未保存字段名。')}</p>
+          <div className="preview-table" tabIndex={0} role="region" aria-label={t('Delivery fields', '交付字段')}>
+            <table><thead><tr><th>{t('Field', '字段')}</th><th>{t('Type', '类型')}</th></tr></thead><tbody>
+              {result.manifest.output.fields.map(field => <tr key={field.name}><td>{field.name}</td><td>{field.type}</td></tr>)}
+            </tbody></table>
+          </div>
+          <details><summary>{t('Recorded inputs', '清单记录的输入')}</summary><ul>
+            {result.manifest.inputs.map((input, index) => <li key={index}>
+              {typeof input.name === 'string' ? input.name : t(`Input ${index + 1}`, `输入 ${index + 1}`)}
+              {typeof input.revision === 'number' && ` · ${t('Revision', '版本')} ${input.revision}`}
+              {typeof input.sha256 === 'string' && <> · <code>{input.sha256}</code></>}
+            </li>)}
+          </ul></details>
+        </section>}
+      </div>
+      <footer><button type="button" onClick={close}>{busy ? t('Cancel', '取消') : t('Close', '关闭')}</button>
+        <button className="primary" type="submit" disabled={!file || busy}>{t('Verify', '核验')}</button></footer>
+    </form>
+  </dialog>
+}

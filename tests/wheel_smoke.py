@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 import polars as pl
 
+from datakit import __version__
 from workbench_smoke import request, stage_csv, verify_assets
 
 EXAMPLES = Path(__file__).resolve().parents[1] / 'examples'
@@ -24,6 +25,7 @@ def post(base, path, payload):
 
 
 def verify_order_workflow(base, root):
+    assert request(base, '/api/version') == {'version': __version__}
     template = EXAMPLES / 'import_edge_cases.pipeline.json'
     config = json.loads(template.read_text(encoding='utf-8'))
     source = EXAMPLES / config['input']
@@ -80,6 +82,14 @@ def verify_order_workflow(base, root):
     assert rows['00124']['description'] is None and rows['00126']['description'] == ''
     assert rows['00126']['amount'] == Decimal('99999999999999999999.99')
     assert (rows['00125']['amount'], rows['00125']['event_date']) == (Decimal('0.25'), date(2026, 11, 3))
+    receipt = post(base, f"/api/pipeline-jobs/{job['id']}/delivery", {})
+    delivery = root / 'orders-delivery.zip'
+    with urlopen(base + '/api/convert/downloads/' + receipt['download_token'], timeout=15) as response:
+        delivery.write_bytes(response.read())
+    checked = subprocess.run(['datakit', 'verify-delivery', str(delivery)], check=True, capture_output=True, encoding='utf-8')
+    evidence = json.loads(checked.stdout)
+    assert evidence['manifest']['result_revision'] == revision
+    assert evidence['checks']['rows'] == 7 and evidence['checks']['field_types'] == 'matched'
 
 
 def main():

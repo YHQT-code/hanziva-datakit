@@ -241,6 +241,20 @@ button.grid-sort { width: 100%; border: 0; padding: 0 10px; border-radius: 0; ju
 .dialog footer { border-top: 1px solid var(--line); justify-content: flex-end; }
 .history-cleanup-dialog { width: 600px; }
 .history-cleanup-dialog footer { flex-wrap: wrap; }
+.task-history-dialog { width: 620px; }
+.delivery-verification-dialog { width: 620px; }
+.delivery-verification-body { max-height: 62dvh; overflow: auto; }
+.delivery-verification-body > label { display: grid; gap: 5px; }
+.delivery-verification-body input { width: 100%; }
+.task-history-body { max-height: min(54dvh, 430px); overflow: auto; }
+.task-receipt { border: 1px solid var(--line); border-radius: 6px; }
+.task-receipt summary { cursor: pointer; padding: 9px; overflow-wrap: anywhere; }
+.task-receipt summary time { margin-inline-start: 8px; color: var(--muted); font-size: 11px; }
+.task-receipt-body { padding: 0 9px 9px; overflow-wrap: anywhere; }
+.task-receipt-body dl { margin: 8px 0; }
+.task-receipt-body dl div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 5px; margin-bottom: 4px; }
+.task-receipt-body dt { color: var(--muted); }
+.task-receipt-body dd { margin: 0; }
 .import-dialog { width: 750px; }
 .import-progress { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }

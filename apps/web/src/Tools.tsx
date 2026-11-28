@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChartNoAxesCombined, Download, FileJson, GitCompare
 import type { EditorView as SqlEditor } from '@codemirror/view'
 import type { EChartsType, EChartsCoreOption } from 'echarts/core'
 import type { Dataset as ToolDataset, Lang as Language } from './client'
+import { chartImage } from './chartExport'
 import { localizeError } from './errors'
 import './tools.css'
 
@@ -32,18 +33,22 @@ type CleanReport = { changed_examples?: { source_row: number; before: Row; after
 type OutputPolicy = { format?: string; path: string; encoding?: string; delimiter?: string; allow_lossy?: boolean; formula_safe?: boolean }
 type ChangeResult = { dataset?: ToolDataset; report?: CleanReport; preview?: Results; preview_token?: string; output_policy?: OutputPolicy | string; quality?: QualityResult; quality_gate?: { minimum_score: number; score: number | null; passed: boolean }; profile?: ProfileData; input_versions?: { id: string; revision: number }[]; delivery_task?: string }
 type PipelineJob = { id: string; state: 'queued' | 'running' | 'committing' | 'succeeded' | 'failed' | 'cancelled'; progress: number; phase: string; error?: string; result?: ChangeResult }
-function pipelinePhase(phase: string, t: Msg) {
+export function pipelinePhase(phase: string, t: Msg) {
   const labels: Record<string, string> = {
     queued: '排队中', starting: '开始处理', 'saving result': '正在保存结果', complete: '完成',
     'loading inputs': '正在读取输入', 'applying cleaning step': '正在执行清洗',
     'cancelling at the next safe boundary': '将在下一个安全边界取消',
+    'complete; recovered after restart': '已完成，重启后找回回执',
+    'complete; task status could not be saved': '已完成，任务状态未能写入磁盘',
+    interrupted: '已中断', cancelled: '已取消', failed: '失败', 'scheduling failed': '未能排入队列',
   }
   const step = phase.match(/^step (\d+)\/(\d+)( complete)?$/)
   if (step) return t(phase, `第 ${step[1]}/${step[2]} 步${step[3] ? '已完成' : '处理中'}`)
   return t(phase, labels[phase] || phase)
 }
 type QualityIssue = { id: number; column: string | null; type: string; count: number; message: string; severity: string; evidence_token?: string; rule_index?: number }
-type QualityResult = { status?: 'scored' | 'no_data' | 'no_checks' | 'unscored'; score: number | null; dimensions: Record<string, number | null> | Row[]; checks?: Record<string, {failures: number; samples: number; passed: number}>; issues: QualityIssue[]; fields: unknown }
+type QualitySource = { dataset: {id: string; name: string; revision: number; rows: number}; import_source: {name: string; sha256: string} | null; is_import_snapshot: boolean }
+type QualityResult = { status?: 'scored' | 'no_data' | 'no_checks' | 'unscored'; score: number | null; dimensions: Record<string, number | null> | Row[]; checks?: Record<string, {failures: number; samples: number; passed: number}>; issues: QualityIssue[]; fields: unknown; source?: QualitySource; rule_set?: SavedRuleSet | null; engine_version?: string }
 type QualityEvidence = { columns: string[]; rows: unknown[][]; offset: number; limit: number; total: number }
 type ImportOptions = { selection?: string; encoding?: string; delimiter?: string; infer_types?: boolean; text_columns?: string[]; json_text_columns?: string[]; column_types?: Record<string, string>; allow_invalid?: boolean }
 type PipelineConfig = { version: 1; steps: Step[]; rules?: Rule[]; output?: OutputPolicy; profile?: boolean; input?: string; input_options?: ImportOptions; weights?: Record<string, number>; selection?: string; minimum_score?: number }
@@ -140,8 +145,12 @@ async function download(path: string, body: object, signal: AbortSignal, name: s
   if (!signal.aborted) saveFile(blob, encoded ? decodeURIComponent(encoded) : plain || name)
 }
 
-async function downloadPrepared(path: string, receiptPath: string, body: object, signal: AbortSignal) {
+export async function downloadPrepared(path: string, receiptPath: string, body: object, signal: AbortSignal) {
   const file = await api<{download_token: string; filename: string}>(path, signal, {...body, delivery: 'download'})
+  return startPreparedDownload(file, receiptPath, signal)
+}
+
+function startPreparedDownload(file: {download_token: string; filename: string}, receiptPath: string, signal: AbortSignal) {
   const url = `/api${receiptPath}/${encodeURIComponent(file.download_token)}`
   if (signal.aborted) {
     void fetch(url, {method: 'DELETE'}).catch(() => {})
@@ -726,7 +735,7 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
   const [savedRuleSets, setSavedRuleSets] = useState<SavedRuleSet[]>([])
   const [selectedRuleSet, setSelectedRuleSet] = useState('')
   const [ruleSetName, setRuleSetName] = useState('')
-  const [ruleVersions, setRuleVersions] = useState<{loaded: number; latest: number}>()
+  const [ruleVersions, setRuleVersions] = useState<{loaded: number; latest: number; settings: string}>()
   const [versionInput, setVersionInput] = useState('')
   const [result, setResult] = useState<QualityResult>()
   const [issueId, setIssueId] = useState('')
@@ -735,10 +744,13 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
   const [issueOffset, setIssueOffset] = useState(0)
   const [evidence, setEvidence] = useState<QualityEvidence>()
   const [scannedSignature, setScannedSignature] = useState('')
+  const rulesFile = useRef<HTMLInputElement>(null)
   const action = useAction()
   const reportExport = useReportExport(action, t, onNotice)
-  const qualitySignature = JSON.stringify([dataset.id, dataset.revision, rules, weights])
-  const scanOptions = {revision: dataset.revision, rules, ...(Object.values(weights).some(value => value !== undefined) ? {weights} : {})}
+  const draft = JSON.stringify([rules, weights])
+  const savedVersion = selectedRuleSet && ruleVersions?.settings === draft ? {id: selectedRuleSet, version: ruleVersions.loaded} : undefined
+  const qualitySignature = JSON.stringify([dataset.id, dataset.revision, draft, savedVersion])
+  const scanOptions = {revision: dataset.revision, rules, rule_set: savedVersion, ...(Object.values(weights).some(value => value !== undefined) ? {weights} : {})}
   const qualitySignatureRef = useRef(qualitySignature)
   qualitySignatureRef.current = qualitySignature
 
@@ -749,7 +761,7 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
   }, [])
 
   function showRuleVersion(response: SavedRuleSetVersion) {
-    setRuleVersions({loaded: response.version, latest: response.current_version})
+    setRuleVersions({loaded: response.version, latest: response.current_version, settings: JSON.stringify([response.rules, response.weights])})
     setVersionInput(String(response.version))
     setSavedRuleSets(current => current.map(item => item.id === response.id ? {id: response.id, name: response.name, version: response.current_version} : item))
   }
@@ -778,6 +790,8 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
     const response = await action.run(signal => api<SavedRuleSetVersion>(path, signal, body, selectedRuleSet ? 'PUT' : 'POST'))
     if (!response) return
     setSelectedRuleSet(response.id)
+    setRules(response.rules)
+    setWeights(response.weights)
     showRuleVersion(response)
     setRuleSetName(response.name)
     const saved = await api<SavedRuleSet[]>('/quality-rule-sets').catch(() => savedRuleSets)
@@ -814,15 +828,46 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
 
   function exportQualityReport() {
     if (!result) return
-    const issues = result.issues.map(({evidence_token: _token, ...issue}) => issue)
-    saveJSON({dataset: {id: dataset.id, name: dataset.name, revision: dataset.revision}, rules, weights, report: {...result, issues}}, `${dataset.alias}-quality.json`)
+    const {source, rule_set, engine_version, issues, ...report} = result
+    saveJSON({schema_version: 1, dataset: source?.dataset, source, rule_set, engine_version, rules, weights,
+      report: {...report, issues: issues.map(({evidence_token: _token, ...issue}) => issue)}}, `${dataset.alias}-quality.json`)
+  }
+
+  async function loadPortableRules(file: File) {
+    await action.run(async () => {
+      if (file.size > 16 * 1024 * 1024) throw new Error(t('Choose a rule file up to 16 MiB.', '请选择不超过 16 MiB 的规则文件。'))
+      const content = JSON.parse(await file.text())
+      const entries = Array.isArray(content) ? content : content?.rules
+      const loadedWeights = content?.weights ?? {}
+      if (!Array.isArray(entries) || entries.length > 500 || entries.some(rule => !rule || typeof rule.column !== 'string' ||
+        !['required', 'unique', 'range', 'regex', 'dtype'].includes(rule.type)) || typeof loadedWeights !== 'object' ||
+        Array.isArray(loadedWeights) || Object.values(loadedWeights).some(weight => typeof weight !== 'number' || !Number.isFinite(weight))) {
+        throw new Error(t('Choose a JSON rule list, template, or DataKit quality report.', '请选择 JSON 规则列表、模板或 DataKit 质量报告。'))
+      }
+      setSelectedRuleSet('')
+      setRuleVersions(undefined)
+      setRuleSetName('')
+      setVersionInput('')
+      setRules(entries)
+      setWeights(loadedWeights)
+      setResult(undefined)
+      setEvidence(undefined)
+    })
   }
 
   const requestedVersion = Number(versionInput)
   const validVersion = ruleVersions && Number.isInteger(requestedVersion) && requestedVersion >= 1 && requestedVersion <= ruleVersions.latest
 
   return <>
-    <Section title={t('Validation rules', '检测规则')} actions={<button className="primary" disabled={action.busy} onClick={scan}><Play size={14} />{t('Scan dataset', '扫描数据集')}</button>}>
+    <Section title={t('Validation rules', '检测规则')} actions={<>
+      <input ref={rulesFile} type="file" accept=".json,application/json" hidden onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (file) void loadPortableRules(file)
+      }} />
+      <button disabled={action.busy} onClick={() => rulesFile.current?.click()}><Upload size={14}/>{t('Load rules JSON', '载入规则 JSON')}</button>
+      <button className="primary" disabled={action.busy} onClick={scan}><Play size={14} />{t('Scan dataset', '扫描数据集')}</button>
+    </>}>
       <div className="tool-form">
         <Field label={t('Saved rule set', '已保存的规则组')}><Select value={selectedRuleSet} onChange={value => void loadRuleSet(value)} placeholder={t('Choose a rule set', '选择规则组')} options={savedRuleSets.map(item => [item.id, `${item.name} · v${item.version}`])} /></Field>
         <Field label={t('Rule set name', '规则组名称')}><input maxLength={120} value={ruleSetName} onChange={event => setRuleSetName(event.target.value)} placeholder={t('Name these rules', '为规则命名')} /></Field>
@@ -851,7 +896,12 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
     </Section>
     {result && scannedSignature !== qualitySignature && <p className="tool-caption" role="status">{t('Rules, weights or the dataset changed. Scan again to see the current report and evidence.', '规则、权重或数据集已变化，请重新扫描以查看当前报告和异常行。')}</p>}
     {result && scannedSignature === qualitySignature && <>
-      <Section title={t('Quality report', '数据质量报告')} actions={<button onClick={exportQualityReport}><Download size={14} />JSON</button>}><p className="tool-caption">{t(`Dataset revision ${dataset.revision}.`, `数据集版本 ${dataset.revision}。`)}</p><QualitySummary result={result} t={t} /></Section>
+      <Section title={t('Quality report', '数据质量报告')} actions={<button onClick={exportQualityReport}><Download size={14} />JSON</button>}>
+        <p className="tool-caption">{t(`Dataset revision ${dataset.revision}.`, `数据集版本 ${dataset.revision}。`)}
+          {result.rule_set && <> {result.rule_set.name} · v{result.rule_set.version}</>}
+          {result.source?.is_import_snapshot && result.source.import_source && <> · {result.source.import_source.name}</>}
+        </p><QualitySummary result={result} t={t} />
+      </Section>
       <Section title={t('Detected issues', '检测到的问题')} actions={<>
         <button disabled={action.busy || !issueId} onClick={() => void inspectIssue()}>{t('Show offending rows', '查看问题行')}</button>
         <button disabled={action.busy || !issueId} onClick={() => void exportIssue()}><Download size={14} />JSONL</button>
@@ -1044,6 +1094,11 @@ function Analysis({ dataset, t, onNotice }: Context) {
 
 const outputFormats: Option[] = [['csv', 'CSV'], ['xlsx', 'Excel (.xlsx)'], ['json', 'JSON'], ['jsonl', 'JSON Lines'], ['parquet', 'Parquet'], ['tsv', 'TSV']]
 type ConversionPreview = { warnings?: string[]; preview?: Results; output_previews?: {name: string; preview: Results}[]; oversized_samples?: string[]; preview_scope?: string; input_versions?: {id: string; revision: number}[]; preview_token?: string; rows?: number; columns?: number; files?: {name: string; rows: number; columns: number}[]; archive?: boolean }
+type ConversionManifest = {
+  schema_version: 1; engine_version: string; settings: Record<string, unknown>
+  input_versions: {id: string; name: string; revision: number}[]
+  files: {name: string; rows: number; columns: number; bytes: number; sha256: string}[]
+}
 
 function ConversionReadback({result, t}: {result: Results; t: Msg}) {
   const columns = useMemo(() => result.columns.map(column => typeof column === 'string'
@@ -1076,7 +1131,7 @@ function Convert({ dataset, datasets, t }: Context) {
   const [manifest, setManifest] = useState<NonNullable<ConversionPreview['files']>>([])
   const [archive, setArchive] = useState(false)
   const [checked, setChecked] = useState(false)
-  const [exported, setExported] = useState(false)
+  const [exported, setExported] = useState<{filename: string; bytes: number; manifest: ConversionManifest}>()
   const [conversionProgress, setConversionProgress] = useState<{phase: string; completed: number; total: number; confirmed?: boolean}>()
   const [cancelling, setCancelling] = useState(false)
   const [cancelNotice, setCancelNotice] = useState('')
@@ -1121,7 +1176,7 @@ function Convert({ dataset, datasets, t }: Context) {
   const unavailableFields = fields.filter(field => !outputNames.has(field))
 
   function resetPreview() {
-    setExported(false)
+    setExported(undefined)
     setChecked(false)
     setWarnings([])
     setOutputPreviews([])
@@ -1165,7 +1220,7 @@ function Convert({ dataset, datasets, t }: Context) {
   }
 
   async function exportData() {
-    setExported(false)
+    setExported(undefined)
     setCancelNotice('')
     await action.run(async signal => {
       const inspection = checked && previewSignature === conversionSignature
@@ -1194,7 +1249,12 @@ function Convert({ dataset, datasets, t }: Context) {
           .then(progress => { if (polling && progress) setConversionProgress({...progress, confirmed: true}) }).catch(() => {}).finally(() => { pollBusy = false })
       }, 500)
       try {
-        setExported(await downloadPrepared('/convert', '/convert/downloads', options, signal))
+        const receipt = await api<{download_token: string; filename: string; bytes: number; manifest: ConversionManifest}>(
+          '/convert', signal, {...options, delivery: 'download'},
+        )
+        if (startPreparedDownload(receipt, '/convert/downloads', signal)) {
+          setExported({filename: receipt.filename, bytes: receipt.bytes, manifest: receipt.manifest})
+        }
       } catch (error) {
         if (cancelRequested.current && error instanceof Error && error.message === localizeError('Conversion cancelled.')) {
           setCancelNotice(t('Conversion stopped.', '转换已停止。'))
@@ -1284,6 +1344,8 @@ function Convert({ dataset, datasets, t }: Context) {
       <div className="tool-pick-head">
         <small>{t(`${selectedDatasets.length} datasets · ${manifest.reduce((sum, file) => sum + file.rows, 0).toLocaleString()} output rows · ${manifest.length} files · ${format.toUpperCase()}${archive ? ' · ZIP' : ''}`, `${selectedDatasets.length} 个数据集 · ${manifest.reduce((sum, file) => sum + file.rows, 0).toLocaleString()} 条输出记录 · ${manifest.length} 个文件 · ${format.toUpperCase()}${archive ? ' · ZIP' : ''}`)}</small>
       </div>
+      <p className="tool-caption">{t(`Read back ${outputPreviews.length} of ${manifest.length} planned files · ${outputPreviews.reduce((sum, item) => sum + item.preview.rows.length, 0)} sample rows.`,
+        `计划 ${manifest.length} 个文件，已回读 ${outputPreviews.length} 个，共 ${outputPreviews.reduce((sum, item) => sum + item.preview.rows.length, 0)} 条样本。`)}</p>
       {manifest.length > 0 && <DataTable t={t} result={{columns: [t('Output file', '输出文件'), t('Rows', '行数'), t('Fields', '字段数')], rows: manifest.map(file => [file.name, file.rows, file.columns])}} />}
       {warnings.length ? <>
         <ul className="tool-warnings">{warnings.map((warning, index) => <li key={index}>{localizeError(warning)}</li>)}</ul>
@@ -1300,6 +1362,13 @@ function Convert({ dataset, datasets, t }: Context) {
           <ConversionReadback result={item.preview} t={t} />
         </div>)}
       </>}
+    </Section>}
+    {exported && <Section title={t('Conversion receipt', '转换回执')} actions={
+      <button onClick={() => saveJSON(exported, `${exported.filename}.receipt.json`)}><Download size={14}/>{t('Download receipt JSON', '下载回执 JSON')}</button>
+    }>
+      <p className="tool-caption">{exported.filename} · {exported.bytes.toLocaleString()} B · {exported.manifest.input_versions.map(input => `${input.name} r${input.revision}`).join(' · ')}</p>
+      <DataTable t={t} result={{columns: [t('Written file', '实际写出文件'), t('Rows', '行数'), t('Fields', '字段数'), t('Bytes', '字节数'), 'SHA-256'],
+        rows: exported.manifest.files.map(file => [file.name, file.rows, file.columns, file.bytes, file.sha256])}}/>
     </Section>}
   </>
 }
@@ -1439,7 +1508,12 @@ function ChartView({ dataset, t }: Context) {
   const [color, setColor] = useState('#43cad8')
   const [bins, setBins] = useState('12')
   const [filter, setFilter] = useState(emptyAnalysisFilter)
-  const [chart, setChart] = useState<{ label: string; scope: string; result: Results; option: EChartsCoreOption }>()
+  const [chart, setChart] = useState<{
+    label: string; scope: string; result: Results; option: EChartsCoreOption
+    source: {id: string; name: string; revision: number}; settings: Record<string, unknown>
+    foreground: string; background: string
+  }>()
+  const [chartReady, setChartReady] = useState(false)
   const target = useRef<HTMLDivElement>(null)
   const chartDescription = useId()
   const instance = useRef<EChartsType | null>(null)
@@ -1456,11 +1530,12 @@ function ChartView({ dataset, t }: Context) {
 
   async function renderChart() {
     setChart(undefined)
+    setChartReady(false)
     setChartError('')
     const response = await action.run(async signal => {
       const mode = grouped ? aggregate === 'count' ? 'frequency' : 'group'
         : kind === 'heatmap' ? 'correlation' : kind
-      const result = await api<Results>(toolPath(dataset, 'analysis'), signal, {
+      const settings = {
         revision: dataset.revision, mode,
         ...(kind === 'scatter' || grouped ? { x } : {}),
         ...(needsValue ? { y } : {}),
@@ -1470,7 +1545,8 @@ function ChartView({ dataset, t }: Context) {
         ...(kind === 'histogram' ? { bins: Math.min(100, Math.max(2, Math.floor(Number(bins) || 12))) } : {}),
         ...(kind === 'line' || kind === 'area' ? { sort: 'key' } : {}),
         ...(filter.field ? { filter } : {}),
-      })
+      }
+      const result = await api<Results>(toolPath(dataset, 'analysis'), signal, settings)
       const columns = result.columns.map(column => typeof column === 'string' ? column : column.name)
       const rows = result.rows.map(row => Array.isArray(row) ? Object.fromEntries(columns.map((column, index) => [column, row[index]])) : row)
       const label = title.trim() || (chartKinds(t).find(([id]) => id === kind)?.[1] ?? kind)
@@ -1527,7 +1603,9 @@ function ChartView({ dataset, t }: Context) {
             : t(`Field: ${y}.`, `字段：${y}。`)
       const filterScope = filter.field ? t(`Filter: ${filter.field} ${filterLabel}${filter.operator === 'not_null' ? '' : ` ${filter.value}`}.`, `筛选：${filter.field} ${filterLabel}${filter.operator === 'not_null' ? '' : ` ${filter.value}`}。`) : t('Filter: all rows.', '筛选：全部记录。')
       const scope = [fields, filterScope, range, t('Chart values use floating point and may round large integers or decimals.', '图表数值使用浮点数，较大整数或精确小数可能被舍入。')].join(' ')
-      return { result, label, scope, option }
+      return {result, label, scope, option, settings: {kind, ...settings},
+        source: {id: dataset.id, name: dataset.name, revision: result.scope?.revision ?? dataset.revision},
+        foreground: theme.getPropertyValue('--text').trim(), background: theme.getPropertyValue('--panel').trim()}
     })
     if (response) setChart(response)
   }
@@ -1549,6 +1627,7 @@ function ChartView({ dataset, t }: Context) {
         configured = init(element, undefined, { renderer: 'svg' })
         configured.setOption(chart.option)
         instance.current = configured
+        setChartReady(true)
         observer = new ResizeObserver(() => configured?.resize())
         observer.observe(element)
       }).catch(error => { if (live) setChartError(String(error)) })
@@ -1561,38 +1640,28 @@ function ChartView({ dataset, t }: Context) {
     }
   }, [chart])
 
+  function outputNotes() {
+    if (!chart) return []
+    return [chart.source.name, chart.scope, chart.result.scope ? scopeCaption(chart.result.scope, t) : ''].filter(Boolean)
+  }
+
+  const chartName = (chart?.label.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'chart').toLowerCase()
+
+  function exportChartData() {
+    if (!chart) return
+    saveJSON({schema_version: 1, title: chart.label, dataset: chart.source, settings: chart.settings,
+      notes: outputNotes(), result: chart.result}, `${chartName}.json`)
+  }
+
   async function exportChart(format: 'png' | 'svg') {
     const configured = instance.current
     if (!configured || !chart) return
     await exporting.run(async () => {
-      const raw = configured.renderToSVGString()
-      const safeLabel = chart.label.replace(/[&<>"']/g, letter => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[letter] || letter))
-      const context = [chart.scope, chart.result.scope ? scopeCaption(chart.result.scope, t) : ''].filter(Boolean).join(' ')
       const width = configured.getWidth()
-      const height = configured.getHeight()
-      const lines: string[] = []
-      const maxLineLength = Math.max(24, Math.floor(width / 7))
-      for (let position = 0; position < context.length; position += maxLineLength) lines.push(context.slice(position, position + maxLineLength))
-      if (lines.length === 0) lines.push('')
-      const footerHeight = 18 + lines.length * 18
-      const svg = raw.replace(/<svg\b([^>]*)>/, (_opening, attributes: string) => {
-        const viewBox = attributes.match(/\bviewBox="([^"]+)"/)?.[1]?.split(/[ ,]+/).map(Number)
-        const nextViewBox = viewBox?.length === 4 && viewBox.every(Number.isFinite)
-          ? `viewBox="${viewBox[0]} ${viewBox[1]} ${viewBox[2]} ${viewBox[3] + footerHeight}"`
-          : `viewBox="0 0 ${width} ${height + footerHeight}"`
-        const sized = attributes
-          .replace(/\s+viewBox="[^"]+"/, '')
-          .replace(/\s+height="[^"]+"/, '')
-        const noteText = lines.map((line, index) => {
-          const safeLine = line.replace(/[&<>"']/g, letter => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[letter] || letter))
-          return `<text x="22" y="${height + 20 + index * 18}" fill="#8596a8" font-family="sans-serif" font-size="12">${safeLine}</text>`
-        }).join('')
-        return `<svg${sized} height="${height + footerHeight}px" ${nextViewBox}><title>${safeLabel}</title><text x="22" y="16" fill="#8596a8" font-family="sans-serif" font-size="13">${safeLabel}</text>${noteText}`
-      })
-      const documentImage = new Blob([svg], { type: 'image/svg+xml' })
-      const name = (chart.label.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'chart').toLowerCase()
+      const {blob: documentImage, height} = chartImage(configured.renderToSVGString(), width, configured.getHeight(),
+        chart.label, outputNotes(), chart.foreground, chart.background)
       if (format === 'svg') {
-        saveFile(documentImage, `${name}.svg`)
+        saveFile(documentImage, `${chartName}.svg`)
         return
       }
       const url = URL.createObjectURL(documentImage)
@@ -1602,13 +1671,13 @@ function ChartView({ dataset, t }: Context) {
         await image.decode()
         const canvas = document.createElement('canvas')
         canvas.width = width * 2
-        canvas.height = (height + footerHeight) * 2
+        canvas.height = height * 2
         const rendering = canvas.getContext('2d')
         if (!rendering) throw new Error(t('Image rendering is unavailable.', '图像渲染不可用。'))
         rendering.drawImage(image, 0, 0, canvas.width, canvas.height)
         const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve))
         if (!blob) throw new Error(t('Could not create PNG.', '无法生成 PNG。'))
-        saveFile(blob, `${name}.png`)
+        saveFile(blob, `${chartName}.png`)
       } finally {
         URL.revokeObjectURL(url)
       }
@@ -1619,7 +1688,7 @@ function ChartView({ dataset, t }: Context) {
     <Section title={t('Chart settings', '图表设置')} actions={<button className="primary" disabled={action.busy || !valid} onClick={renderChart}><ChartNoAxesCombined size={15} />{t('Build chart', '生成图表')}</button>}>
       <div className="tool-form">
         <Field label={t('Chart type', '图表类型')}><Select options={chartKinds(t)} value={kind} onChange={next => { setKind(next); if (next === 'scatter' && !numericOptions.some(([field]) => field === x)) setX(numeric[0]?.name || '') }} /></Field>
-        <Field label={t('Title (optional)', '标题（可选）')}><input value={title} placeholder={t('Chart title', '图表标题')} onChange={e => setTitle(e.target.value)} /></Field>
+        <Field label={t('Title (optional)', '标题（可选）')}><input maxLength={200} value={title} placeholder={t('Chart title', '图表标题')} onChange={e => setTitle(e.target.value)} /></Field>
         <Field label={t('Series color', '系列颜色')}><input type="color" value={color} onChange={e => setColor(e.target.value)} /></Field>
         {(kind === 'scatter' || grouped) && <Field label={t('Horizontal field', '横轴字段')}><Select options={kind === 'scatter' ? numericOptions : options} onChange={setX} value={x} /></Field>}
         {grouped && <Field label={t('Aggregation', '聚合方式')}><Select options={aggregates(t)} onChange={setAggregate} value={aggregate} /></Field>}
@@ -1630,9 +1699,12 @@ function ChartView({ dataset, t }: Context) {
       <AnalysisFilterFields filter={filter} options={options} t={t} onChange={setFilter} />
       <Status action={action} t={t} />
     </Section>
-    {chart && <Section title={chart.label} actions={chart.result.rows.length > 0 && <>
-      <button disabled={exporting.busy} onClick={() => exportChart('png')}><Download size={14} />PNG</button>
-      <button disabled={exporting.busy} onClick={() => exportChart('svg')}><Download size={14} />SVG</button>
+    {chart && <Section title={chart.label} actions={<>
+      {chart.result.rows.length > 0 && <>
+        <button disabled={exporting.busy || !chartReady} onClick={() => exportChart('png')}><Download size={14} />PNG</button>
+        <button disabled={exporting.busy || !chartReady} onClick={() => exportChart('svg')}><Download size={14} />SVG</button>
+      </>}
+      <button onClick={exportChartData}><Download size={14}/>{t('Chart data JSON', '图表数据 JSON')}</button>
     </>}>
       {chart.result.rows.length > 0 ? <div className="tool-chart" ref={target} role="img" aria-label={chart.label} aria-describedby={chartDescription} /> : <p className="tool-empty-result">{t('There are no values to plot with these settings.', '当前设置下没有可绘制的数值。')}</p>}
       <div id={chartDescription}>
@@ -1924,7 +1996,12 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
 
   async function followPipelineJob(id: string, signal: AbortSignal) {
     while (!signal.aborted) {
-      const job = await api<PipelineJob>(`/pipeline-jobs/${id}`, signal)
+      const response = await fetch(`/api/pipeline-jobs/${id}`, {signal})
+      if (!response.ok) {
+        if (response.status === 404) rememberTask('')
+        throw new Error(await responseError(response))
+      }
+      const job = await response.json() as PipelineJob
       setJobProgress(job)
       if (job.state === 'succeeded' && job.phase === 'complete; task status could not be saved') {
         setNotice(t('The data was saved, but task status could not be saved. Check workspace storage; the task can be recovered after restarting.', '数据已保存，但任务状态未能保存。请检查工作区存储；重启后可根据历史恢复任务。'))
@@ -1935,9 +2012,24 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     return undefined
   }
 
-  function clearStoredTask() {
-    taskId.current = ''
-    try { sessionStorage.removeItem(taskStorageKey) } catch { /* Storage can be disabled by the browser. */ }
+  function rememberTask(id: string) {
+    taskId.current = id
+    try {
+      if (id) sessionStorage.setItem(taskStorageKey, id)
+      else sessionStorage.removeItem(taskStorageKey)
+    } catch { /* Storage can be disabled by the browser. */ }
+  }
+
+  async function finishTask(id: string, signal: AbortSignal) {
+    const job = await followPipelineJob(id, signal)
+    if (!job) return undefined
+    rememberTask('')
+    if (job.state === 'failed') throw new Error(job.error || t('Pipeline failed.', '流水线失败。'))
+    if (job.state === 'cancelled') {
+      setNotice(job.error || t('Pipeline cancelled.', '流水线已取消。'))
+      return undefined
+    }
+    return job.result
   }
 
   function load(details: string) {
@@ -1999,45 +2091,49 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
   }
 
   async function run(preview: boolean) {
+    if (taskId.current) return
     setCancellable(true)
     setNotice('')
     const { steps, version, rules, weights, profile, minimum_score, output } = config
     setJobProgress(undefined)
-    clearStoredTask()
     cancelRequested.current = false
     if (preview) setPreviewVersions(undefined)
     const response = await action.run(async signal => {
       // Keep the short task-creation request alive so an abort always has a task ID to cancel.
       awaitingTask.current = !preview
       const operationId = preview ? crypto.randomUUID().replaceAll('-', '') : undefined
+      const id = preview ? '' : crypto.randomUUID().replaceAll('-', '')
       previewOperation.current = operationId ?? ''
-      const started = await api<ChangeResult | PipelineJob>(toolPath(dataset, 'pipeline'), preview ? signal : undefined, {
-        steps, preview, operation_id: operationId, revision: dataset.revision, input_versions: preview ? undefined : previewVersions, preview_token: preview ? undefined : pipelinePreviewToken,
+      const path = toolPath(dataset, 'pipeline')
+      const input = {
+        steps, preview, operation_id: operationId, task_id: id || undefined, revision: dataset.revision, input_versions: preview ? undefined : previewVersions, preview_token: preview ? undefined : pipelinePreviewToken,
         options: { version, rules, weights, profile, minimum_score, output },
-      }).finally(() => {
-        awaitingTask.current = false
-        if (previewOperation.current === operationId) previewOperation.current = ''
-      })
-      if (preview || !('id' in started)) {
-        const completed = started as ChangeResult
-        if (preview) { setPreviewVersions(completed.input_versions); setPipelinePreviewToken(completed.preview_token) }
+      }
+      if (preview) {
+        const completed = await api<ChangeResult>(path, signal, input).finally(() => {
+          if (previewOperation.current === operationId) previewOperation.current = ''
+        })
+        setPreviewVersions(completed.input_versions)
+        setPipelinePreviewToken(completed.preview_token)
         return completed
       }
-      taskId.current = started.id
-      try { sessionStorage.setItem(taskStorageKey, started.id) } catch { /* Storage can be disabled by the browser. */ }
+      rememberTask(id)
+      const response = await fetch('/api' + path, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(input),
+      }).finally(() => {
+        awaitingTask.current = false
+      })
+      if (!response.ok) {
+        if (response.status >= 400 && response.status < 500) rememberTask('')
+        throw new Error(await responseError(response))
+      }
       if (signal.aborted) return undefined
       if (cancelRequested.current) {
-        const cancelResponse = await fetch(`/api/pipeline-jobs/${started.id}`, { method: 'DELETE' })
+        const cancelResponse = await fetch(`/api/pipeline-jobs/${id}`, { method: 'DELETE' })
         if (!cancelResponse.ok) setNotice(await responseError(cancelResponse))
       }
       try {
-        const job = await followPipelineJob(started.id, signal)
-        if (!job) return undefined
-        clearStoredTask()
-        if (job.state === 'succeeded') return job.result as ChangeResult
-        if (job.state === 'failed') throw new Error(job.error || t('Pipeline failed.', '流水线失败。'))
-        setNotice(job.error || t('Pipeline cancelled.', '流水线已取消。'))
-        return undefined
+        return await finishTask(id, signal)
       } finally {
         if (signal.aborted) setJobProgress(undefined)
       }
@@ -2046,7 +2142,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     setResult(response)
     setReviewed(preview ? signature : '')
     if (response.dataset) {
-      onDataset(response.dataset)
+      if (response.dataset.revision >= dataset.revision) onDataset(response.dataset)
       onNotice?.(t('Pipeline applied.', '已应用流水线。'))
     }
   }
@@ -2080,13 +2176,25 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
       return
     }
     cancelRequested.current = true
-    if (!taskId.current) return
-    const response = await fetch(`/api/pipeline-jobs/${taskId.current}`, { method: 'DELETE' })
-    if (!response.ok) {
-      setNotice(await responseError(response))
-      return
+    const id = taskId.current
+    if (awaitingTask.current || !id) return
+    try {
+      const response = await fetch(`/api/pipeline-jobs/${id}`, { method: 'DELETE' })
+      if (taskId.current !== id) return
+      setNotice(response.ok
+        ? t('Cancellation requested. The task will stop at the next safe step boundary.', '已请求取消，任务会在下一个安全步骤边界停止。')
+        : await responseError(response))
+    } catch {
+      if (taskId.current === id) setNotice(t('Cancellation could not be sent. Try again.', '未能发送取消请求，请重试。'))
     }
-    setNotice(t('Cancellation requested. The task will stop at the next safe step boundary.', '已请求取消，任务会在下一个安全步骤边界停止。'))
+  }
+
+  async function resumeTask(id: string) {
+    const response = await action.run(signal => finishTask(id, signal))
+    if (!response) return
+    setResult(response)
+    setReviewed('')
+    if (response.dataset && response.dataset.revision >= dataset.revision) onDataset(response.dataset)
   }
 
   useEffect(() => {
@@ -2094,25 +2202,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     try { storedId = sessionStorage.getItem(taskStorageKey) || '' } catch { /* Storage can be disabled by the browser. */ }
     if (!storedId) return
     taskId.current = storedId
-    const tracked = action.run(async signal => {
-      try {
-        const job = await followPipelineJob(storedId, signal)
-        if (!job) return undefined
-        clearStoredTask()
-        if (job.state === 'failed') throw new Error(job.error || t('Pipeline failed.', '流水线失败。'))
-        if (job.state === 'cancelled') { setNotice(job.error || t('Pipeline cancelled.', '流水线已取消。')); return undefined }
-        return job.result
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('task not found')) clearStoredTask()
-        throw error
-      }
-    })
-    void tracked.then(response => {
-      if (!response) return
-      setResult(response)
-      setReviewed('')
-      if (response.dataset) onDataset(response.dataset)
-    })
+    void resumeTask(storedId)
     return () => action.cancel()
   }, [dataset.id])
 
@@ -2205,8 +2295,9 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
         </div>
       </details>}
       <div className="tool-actions tool-footer">
-        <button disabled={action.busy || invalidOutputPath} onClick={() => run(true)}>{t('Preview pipeline', '预览流水线')}</button>
-        <button className="primary" disabled={action.busy || invalidOutputPath || reviewed !== signature || !previewVersions || !steps.length} onClick={() => run(false)}><Play size={15} />{t('Apply pipeline', '应用流水线')}</button>
+        <button disabled={action.busy || Boolean(taskId.current) || invalidOutputPath} onClick={() => run(true)}>{t('Preview pipeline', '预览流水线')}</button>
+        <button className="primary" disabled={action.busy || Boolean(taskId.current) || invalidOutputPath || reviewed !== signature || !previewVersions || !steps.length} onClick={() => run(false)}><Play size={15} />{t('Apply pipeline', '应用流水线')}</button>
+        {taskId.current && !action.busy && <button onClick={() => void resumeTask(taskId.current)}>{t('Check previous task', '查询上一次任务')}</button>}
       </div>
       {invalidOutputPath && <p className="tool-error" role="alert">{t('Enter a CLI output path.', '请输入 CLI 输出路径。')}</p>}
       <Status action={action} t={t} cancellable={cancellable && jobProgress?.state !== 'committing'} onCancel={cancelPipeline} />

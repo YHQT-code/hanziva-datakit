@@ -254,8 +254,15 @@ class Workspace:
     def pipeline_task(self, identifier):
         with self.db() as db:
             row = db.execute("SELECT * FROM pipeline_tasks WHERE id=?", (identifier,)).fetchone()
-        if row is None:
-            return None
+        return self._task_record(row) if row is not None else None
+
+    def recent_pipeline_tasks(self):
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM pipeline_tasks ORDER BY created_at DESC, id DESC LIMIT 100").fetchall()
+        return [self._task_record(row) for row in rows]
+
+    @staticmethod
+    def _task_record(row):
         return {
             "id": row["id"], "dataset": row["dataset"], "revision": row["revision"],
             "state": row["state"], "progress": row["progress"], "phase": row["phase"],
@@ -425,24 +432,32 @@ class Workspace:
             dataset = db.execute("SELECT * FROM datasets WHERE id=?", (identifier,)).fetchone()
             if dataset is None:
                 raise MissingDataset("Dataset not found.")
-            versions = db.execute(
-                "SELECT position,path,rows,fields,step FROM versions WHERE dataset=? ORDER BY position",
-                (identifier,),
-            ).fetchall()
-            for version in versions:
-                step = json.loads(version["step"])
-                if step.get("task_id") != task_id:
-                    continue
+            version, result_revision = self._pipeline_version(db, identifier, task_id)
+            bounds = db.execute("SELECT MIN(position), MAX(position) FROM versions WHERE dataset=?", (identifier,)).fetchone()
+            return {
+                "id": dataset["id"], "name": dataset["name"], "alias": dataset["alias"],
+                "rows": version["rows"], "columns": json.loads(version["fields"]),
+                "revision": result_revision, "can_undo": version["position"] > bounds[0],
+                "can_redo": version["position"] < bounds[1],
+            }
+
+    @staticmethod
+    def _pipeline_version(db, identifier, task_id):
+        for version in db.execute("SELECT position,path,rows,fields,step FROM versions WHERE dataset=?", (identifier,)):
+            step = json.loads(version["step"])
+            if step.get("task_id") == task_id:
                 result_revision = step.get("result_revision")
-                if type(result_revision) is not int:
-                    raise MissingDataset("The pipeline output revision is not recorded in workspace history.")
-                return {
-                    "id": dataset["id"], "name": dataset["name"], "alias": dataset["alias"],
-                    "rows": version["rows"], "columns": json.loads(version["fields"]),
-                    "revision": result_revision, "can_undo": version["position"] > versions[0]["position"],
-                    "can_redo": version["position"] < (versions[-1]["position"] if versions else 0),
-                }
+                if type(result_revision) is int:
+                    return version, result_revision
+                raise MissingDataset("The pipeline output revision is not recorded in workspace history.")
         raise MissingDataset("The pipeline output version is no longer in workspace history.")
+
+    def pipeline_output_frame(self, identifier, task_id, revision):
+        with self.db() as db:
+            version, result_revision = self._pipeline_version(db, identifier, task_id)
+            if result_revision != revision:
+                raise StaleRevision("The pipeline output revision does not match this receipt.")
+            return self._read_snapshot(self._existing_snapshot_path(version["path"]))
 
     def frame(self, identifier, revision=None):
         with self.db() as db:
@@ -450,6 +465,23 @@ class Workspace:
             if revision is not None:
                 self._require_revision(row, revision)
             return self._read_snapshot(self._existing_snapshot_path(row["path"]))
+
+    def quality_input(self, identifier, revision=None):
+        """Read the scanned snapshot and its import reference under the same catalog lock."""
+        with self.db() as db:
+            row = self._record(db, identifier)
+            if revision is not None:
+                self._require_revision(row, revision)
+            initial = db.execute("""
+                SELECT step FROM versions WHERE dataset=? AND position=0
+                UNION ALL SELECT step FROM retired_version_steps WHERE dataset=? AND position=0
+            """, (identifier, identifier)).fetchone()
+            origin = json.loads(initial['step']).get('source') if initial is not None else None
+            reference = {
+                'dataset': {key: row[key] for key in ('id', 'name', 'revision', 'rows')},
+                'import_source': origin, 'is_import_snapshot': origin is not None and row['cursor'] == 0,
+            }
+            return self._read_snapshot(self._existing_snapshot_path(row['path'])), reference
 
     def _snapshot_path(self, name):
         path = self.root / name

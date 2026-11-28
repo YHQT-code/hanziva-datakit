@@ -12,6 +12,18 @@ Expected result:
 - One value each fails conversion in `amount` and `event_date`, both on file row 4. One value fails in `is_active` on file row 5. The preview shows the original values and row numbers; importing converts those invalid values to null.
 - Commas and doubled quotes inside quoted text remain part of their cell values.
 
+### Reproduce the quality findings before repair
+
+Open **Data quality**, load `import_edge_cases.pipeline.json` with **Load rules JSON**, and save the rules as a named set if you want a version recorded with the scan. Scan the imported dataset before applying the pipeline. The score is **96.19**. The `event_date` required rule fails for one of the 21 business-rule observations. In **Detected issues**, select the required-rule issue for `event_date` and open the offending row. The record has `order_id` `00125`.
+
+Download the quality report as `quality.json`. With the original CSV and that report, another person can reproduce the checks and locate the record on physical line 4:
+
+```sh
+datakit validate examples/import_edge_cases.csv --rules quality.json --reproduce-report --issue 5
+```
+
+The command checks the original file's SHA-256, applies the recorded import options and verifies that the score, dimensions, check counts and issues agree. The receiver sees record 3 with `event_date` null and the physical line span for `not-a-date`. The workbench can also load the report's rules and weights with **Load rules JSON** for another scan. For derived revisions, use the corresponding exported data and the report's rules. Exact reproduction from an original file checks reports made on the imported snapshot, including a snapshot reached via Undo.
+
 ### Run the same pipeline in the workbench and CLI
 
 With the imported dataset selected, open **Pipelines** and use **Load JSON** to load [`examples/import_edge_cases.pipeline.json`](../examples/import_edge_cases.pipeline.json). Choose **Parquet** under **Output format**, preview the pipeline, apply it, and select **Export data**. The pipeline supplies two synthetic corrections for order `00125`. Undo shows the imported version again.
@@ -27,6 +39,8 @@ Both previews show seven rows and a score of 98.37 against the minimum of 90. Or
 
 For delivery with a verification manifest, use `datakit run examples/import_edge_cases.pipeline.json --delivery orders-delivery.zip`, or choose **Download delivery ZIP** after applying the pipeline. The ZIP contains the data file and `manifest.json` with row counts, input identity, template and quality-rule digests, and the SHA-256 of the data file.
 
+The recipient can open **Verify delivery ZIP** in the workspace menu or run `datakit verify-delivery orders-delivery.zip`. Verify that the Parquet result reports seven rows and that its saved field types and SHA-256 match the manifest. If the sender provided an output SHA-256 separately, enter it in the dialog or use `--expected-output-sha256`. The source identifiers and rule digests shown in the manifest describe the run that produced the package.
+
 ## 简体中文
 
 可用 [`examples/import_edge_cases.csv`](../examples/import_edge_cases.csv) 查看导入边界行为；文件不含客户数据。
@@ -40,6 +54,18 @@ For delivery with a verification manifest, use `datakit run examples/import_edge
 - 大数值 `99999999999999999999.99` 按精确小数保留。
 - `amount` 和 `event_date` 各有 1 个转换失败值，位于文件第 4 行；`is_active` 有 1 个失败值，位于文件第 5 行。预览会显示原值和行号；导入时这些无效值转为空值。
 - 带引号文本中的逗号和双写引号会保留在单元格中。
+
+### 在修复前复核质量异常
+
+打开**质量检测**，用**载入规则 JSON**载入 `import_edge_cases.pipeline.json`。如需记录规则组版本，先将规则命名并保存。对刚导入的数据集扫描，得分应为 **96.19**。`event_date` 必填规则对应 1 次失败，业务规则合计检查 21 次。选择 `event_date` 的必填异常并查看问题行，订单号为 `00125`。
+
+将质量报告下载为 `quality.json`。接收方可以用原始 CSV 与该报告核算，并定位到文件第 4 行：
+
+```sh
+datakit validate examples/import_edge_cases.csv --rules quality.json --reproduce-report --issue 5
+```
+
+命令会核对原始文件的 SHA-256，使用记录的导入设置重算分数、各维度、检查次数和异常。证据给出第 3 条数据记录、空值 `event_date` 以及源文件中 `not-a-date` 所在的第 4 行。工作台也可以直接载入报告中的规则和权重再扫描。派生版本请使用对应的导出数据与报告规则核对。原文件的精确复算适用于导入快照，也包括撤销回到的导入快照。
 
 ### 在工作台和命令行运行同一模板
 
@@ -55,3 +81,5 @@ datakit run examples/import_edge_cases.pipeline.json --output ./import-edge-case
 两边预览均为 7 行，质量分 98.37，通过 90 分门槛。订单 `00125` 的金额变为 `0.25`，日期为 `2026-11-03`。导出的 Parquet 中，订单 `00126` 仍保留精确金额 `99999999999999999999.99` 和空字符串描述，`00124` 的描述仍为空值。原始 CSV 可用于再次导入。
 
 需要交付清单时，可运行 `datakit run examples/import_edge_cases.pipeline.json --delivery orders-delivery.zip`，也可应用流水线后选择**下载交付 ZIP**。ZIP 同时包含输出文件和 `manifest.json`，列明行数、输入标识、模板与质量规则摘要及输出文件 SHA-256。
+
+接收方可在工作区菜单打开**核验交付 ZIP**，或者运行 `datakit verify-delivery orders-delivery.zip`。确认 Parquet 结果有 7 行、文件内的字段类型和 SHA-256 均与清单一致。如果发送方另外提供了输出 SHA-256，可以在工作台输入该值，或使用 `--expected-output-sha256`。清单中的输入标识和规则摘要用于追溯产生这份交付的运行记录。

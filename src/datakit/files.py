@@ -510,6 +510,15 @@ def _attach_csv_lines(path: Path, encoding: str, delimiter: str, raw: pl.DataFra
                 selected.setdefault(index, []).append((column, example))
     if not selected:
         return
+    indices = {columns[column]: column for examples in selected.values() for column, _ in examples}
+    locations = _csv_line_spans(path, encoding, delimiter, raw, indices, selected)
+    for index, examples in selected.items():
+        if index in locations:
+            for _, example in examples:
+                example['line_start'], example['line_end'] = locations[index]
+
+
+def _csv_line_spans(path, encoding, delimiter, raw, field_indices, selected):
     locations = {}
     try:
         with path.open('r', encoding=encoding, newline='') as source:
@@ -522,19 +531,37 @@ def _attach_csv_lines(path: Path, encoding: str, delimiter: str, raw: pl.DataFra
                 previous_line = end
                 count += 1
                 if index in selected:
-                    for column, example in selected[index]:
-                        expected = raw[columns[column]][index]
+                    for field, column in field_indices.items():
+                        expected = raw[field][index]
                         observed = record[column] if column < len(record) else ''
                         if observed != ('' if expected is None else expected):
-                            return
+                            return {}
                     locations[index] = (start, end)
             if count != raw.height or len(locations) != len(selected):
-                return
+                return {}
     except (OSError, UnicodeError, csv.Error, IndexError):
-        return
-    for index, examples in selected.items():
-        for _, example in examples:
-            example['line_start'], example['line_end'] = locations[index]
+        return {}
+    return locations
+
+
+def quality_source_locations(path, source, frame, row_numbers, field=None):
+    """Match evidence rows to the verified original file when a physical location is available."""
+    if source['format'] == 'xlsx':
+        return [{'row_number': row, 'worksheet': source.get('selection'), 'worksheet_row': row + 1} for row in row_numbers]
+    if source['format'] not in {'csv', 'tsv'} or not row_numbers or not frame.columns:
+        return []
+    encoding, delimiter = _text_options(path, source['format'], source.get('encoding'), source.get('delimiter'))
+    names = list(dict.fromkeys([frame.columns[0], field])) if field in frame.columns else [frame.columns[0]]
+    try:
+        with _utf8_input(path, encoding, accept_bom=True) as utf8:
+            raw = _read_delimited(utf8, delimiter, False, header=_delimited_header(utf8, delimiter), fields=names)
+    except (OSError, pl.exceptions.PolarsError, KeyError):
+        return []
+    if raw.height != frame.height:
+        return []
+    indices = {name: frame.columns.index(name) for name in names}
+    spans = _csv_line_spans(path, encoding, delimiter, raw, indices, {row - 1 for row in row_numbers})
+    return [{'row_number': index + 1, 'line_start': start, 'line_end': end} for index, (start, end) in spans.items()]
 
 
 def _csv_header_warnings(path: Path, encoding: str, delimiter: str, columns: list[str], warnings) -> None:
@@ -1040,13 +1067,17 @@ def formula_safe_warnings(frame: pl.DataFrame) -> list[str]:
     return warnings
 
 
-def _formula_safe_frame(frame: pl.DataFrame) -> pl.DataFrame:
-    dangerous = ["=", "+", "-", "@"]
-    names = {name: "'" + name for name in frame.columns if name.lstrip().startswith(tuple(dangerous))}
-    if len({names.get(name, name) for name in frame.columns}) != len(frame.columns):
+def _formula_safe_names(columns):
+    names = {name: "'" + name for name in columns if name.lstrip().startswith(('=', '+', '-', '@'))}
+    if len({names.get(name, name) for name in columns}) != len(columns):
         raise ValueError('Spreadsheet-safe field names would collide. Rename the fields before exporting.')
+    return names
+
+
+def _formula_safe_frame(frame: pl.DataFrame) -> pl.DataFrame:
+    names = _formula_safe_names(frame.columns)
     return frame.with_columns(
-        pl.when(pl.col(name).str.strip_chars_start().str.slice(0, 1).is_in(dangerous))
+        pl.when(pl.col(name).str.strip_chars_start().str.slice(0, 1).is_in(['=', '+', '-', '@']))
         .then(pl.concat_str(pl.lit("'"), pl.col(name)))
         .otherwise(pl.col(name))
         .alias(name)
@@ -1120,6 +1151,10 @@ def _json_text(value: Any) -> str:
     return json.dumps(_json_value(value), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def _xlsx_text(value):
+    return ILLEGAL_CHARACTERS_RE.sub('', value)[:_EXCEL_TEXT]
+
+
 def _xlsx_cells(worksheet: Any, values: tuple[Any, ...]) -> list[Any]:
     cells: list[Any] = []
     for value in values:
@@ -1130,8 +1165,7 @@ def _xlsx_cells(worksheet: Any, values: tuple[Any, ...]) -> list[Any]:
             if value is not None:
                 value = str(value)
         if isinstance(value, str):
-            cleaned = ILLEGAL_CHARACTERS_RE.sub("", value)[:_EXCEL_TEXT]
-            cell = WriteOnlyCell(worksheet, value=cleaned)
+            cell = WriteOnlyCell(worksheet, value=_xlsx_text(value))
             cell.data_type = "s"
             cells.append(cell)
         else:

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import shutil
 import tempfile
 from contextlib import ExitStack
 from contextvars import ContextVar
@@ -16,12 +17,13 @@ from . import __version__
 from .analytics import diff as compare_frames
 from .analytics import iter_diff_changes
 from .analytics import profile as describe
+from .analytics import quality_issue_rows
 from .analytics import validate as check_quality
 from .api import create_app, json_data, sample
 from .cleaning import transform
-from .delivery import capture_input, json_digest, pipeline_identity, write_delivery
+from .delivery import capture_input, json_digest, pipeline_identity, verify_delivery, write_delivery
 from .errors import PipelineInputError, error_code, error_message
-from .files import _format, export_file, read_file
+from .files import _format, export_file, quality_source_locations, read_file
 from .pipeline import run_pipeline
 from .store import Workspace
 
@@ -164,20 +166,71 @@ def profile(source: Input, selection: str | None = None,
     emit(describe(read_cli_input(source, selection=selection, column_type=column_type, all_text=all_text, json_text_columns=json_text_column)))
 
 
+def reproduce_quality_input(source, config, directory):
+    if (not isinstance(config, dict) or type(config.get('schema_version')) is not int
+            or config['schema_version'] != 1 or not isinstance(config.get('report'), dict)):
+        raise ValueError('Choose a version 1 quality report exported by the workbench.')
+    evidence = config.get('source')
+    origin = evidence.get('import_source') if isinstance(evidence, dict) and evidence.get('is_import_snapshot') is True else None
+    if not isinstance(origin, dict) or not isinstance(origin.get('sha256'), str) or not isinstance(origin.get('format'), str):
+        raise ValueError('This report does not identify a scanned original import. Supply a report from the imported version.')
+    dataset = evidence.get('dataset')
+    if not isinstance(dataset, dict) or type(dataset.get('rows')) is not int:
+        raise ValueError('The quality report is missing the scanned row count.')
+    kind = _format(Path(), origin['format'])
+    copied = Path(directory) / f'input.{kind}'
+    shutil.copyfile(source, copied)
+    with copied.open('rb') as data:
+        if hashlib.file_digest(data, 'sha256').hexdigest() != origin['sha256']:
+            raise ValueError('The input SHA-256 does not match the original file recorded in the quality report.')
+    import_options = {key: origin[key] for key in IMPORT_OPTION_KEYS - {'allow_invalid'} if key in origin}
+    frame = read_input(copied, import_options | {'allow_invalid': True})
+    for finding in _import_findings.get():
+        finding['source'] = str(source)
+    if dataset['rows'] != frame.height:
+        raise ValueError('The imported row count differs from the exported quality report.')
+    return frame, copied, origin | {'format': kind}
+
+
 @app.command()
 @action
 def validate(source: Input, rules: Path | None = None, selection: str | None = None,
              minimum_score: Annotated[float | None, typer.Option(min=0, max=100)] = None,
              all_text: bool = False,
              allow_invalid: bool = False,
+             reproduce_report: Annotated[bool, typer.Option(help='Reproduce a workbench quality report from its original input.')] = False,
+             issue: Annotated[int | None, typer.Option(min=0, help='Include up to 100 offending records for this issue ID.')] = None,
              json_text_column: Annotated[list[str] | None, typer.Option('--json-text-column')] = None,
              column_type: Annotated[list[str] | None, typer.Option("--column-type", help="Lock a field type as FIELD=TYPE; repeat as needed.")] = None):
     """Check quality, optionally exit 3 if the score is below a threshold."""
     logger.info("Validating %s", source)
     config = load_json(rules) if rules else []
     weights = config.get("weights") if isinstance(config, dict) else None
-    result = check_quality(read_cli_input(source, selection=selection, column_type=column_type, all_text=all_text, json_text_columns=json_text_column),
-                           config.get("rules", []) if isinstance(config, dict) else config, weights)
+    checks = config.get('rules', []) if isinstance(config, dict) else config
+    with ExitStack() as stack:
+        if reproduce_report:
+            if selection is not None or all_text or column_type or json_text_column:
+                raise ValueError('Use the recorded import settings when reproducing a quality report.')
+            directory = stack.enter_context(tempfile.TemporaryDirectory(prefix='datakit-quality-source-'))
+            frame, copied, origin = reproduce_quality_input(source, config, directory)
+        else:
+            frame = read_cli_input(source, selection=selection, column_type=column_type, all_text=all_text,
+                                   json_text_columns=json_text_column)
+        result = check_quality(frame, checks, weights, include_rule_indices=reproduce_report or issue is not None)
+        if reproduce_report:
+            expected = config['report']
+            if any(key not in expected or result[key] != expected[key] for key in ('status', 'score', 'dimensions', 'checks', 'issues')):
+                raise ValueError('The recalculated quality checks differ from the exported report.')
+            result['reproduction'] = {'matched': True, 'input_sha256': origin['sha256'], 'rule_set': config.get('rule_set')}
+        if issue is not None:
+            if issue >= len(result['issues']):
+                raise ValueError('This quality issue is no longer available; scan the dataset again')
+            evidence = quality_issue_rows(frame, checks, issue, resolved_issue=result['issues'][issue])
+            if reproduce_report:
+                evidence['source_locations'] = quality_source_locations(
+                    copied, origin, frame, [row[0] for row in evidence['rows']], evidence['issue']['column'],
+                )
+            result['evidence'] = evidence
     emit(result)
     if minimum_score is not None and (result["status"] != "scored" or result["score"] < minimum_score):
         raise typer.Exit(3)
@@ -386,6 +439,18 @@ def run(pipeline: Input, source: Annotated[Path | None, typer.Option("--input", 
     else:
         details["preview"] = sample(result, limit=8)['rows']
     emit(details)
+
+
+@app.command('verify-delivery')
+@action
+def verify_delivery_archive(
+    archive: Input,
+    expected_sha256: Annotated[str | None, typer.Option(
+        '--expected-output-sha256', help='Compare with an output digest obtained separately.',
+    )] = None,
+):
+    """Check a pipeline delivery ZIP, including its output digest, rows and fields."""
+    emit(verify_delivery(archive, expected_sha256=expected_sha256))
 
 
 @app.command()
