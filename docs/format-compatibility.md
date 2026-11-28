@@ -1,0 +1,109 @@
+# File format compatibility
+
+This guide describes the behavior implemented by DataKit 0.1.x. The package supports Python 3.11 and later. When output could change a value or representation, the converter previews the selected format and lists warnings. Use Parquet when preserving inferred column types is the priority.
+
+| Format | Import | Export | Behavior and limits |
+| --- | --- | --- | --- |
+| CSV | Yes | Yes | The first row is the header. Encoding and delimiter detection are heuristics and can be overridden. Type inference can be disabled or individual CSV fields can be locked. In string columns, an unquoted empty field is read as null while a quoted empty field (`""`) is read as empty text. CSV has no universal convention for null tokens such as `NULL` or `NA`; these remain text unless the field is explicitly converted. |
+| TSV | Yes | Yes | Same behavior as CSV with a tab delimiter by default. A one-character ASCII delimiter can be selected for export. |
+| XLSX | Yes | Yes | Import selects one or more worksheets. Formula cells are read from cached values; DataKit does not recalculate formulas. Export writes a Data worksheet with strings stored as text. Excel supports at most 1,048,575 data rows, 16,384 columns and 32,767 characters per cell; split oversized row sets. Warnings identify values or names that may be shortened, removed, blanked or stored as text. |
+| JSON | Yes | Yes | DataKit reads and writes row-oriented JSON arrays. Nested values are retained where supported by Polars. Decimal and binary exports use text representations; non-finite numbers become null. An empty dataset cannot carry its field schema in an empty JSON array. |
+| JSON Lines | Yes | Yes | One object per line. Nested values are retained where supported. Decimal and binary exports use text representations; non-finite numbers become null. |
+| Parquet | Yes | Yes | Preferred for preserving column types and nested values between DataKit operations. |
+| SQLite | Yes, read-only | No | Import selects one ordinary table. DataKit opens the source read-only and does not execute user-supplied SQL against it. |
+
+## Import type locks
+
+For CSV, TSV, JSON and JSONL conversion previews, non-UTF-8 output encodings are checked against all selected output text. The reported row number is relative to each output table after merging and before splitting.
+
+Nanosecond datetimes and time values, including values nested in lists, arrays and objects, export as ISO text with nine fractional digits. Nanosecond durations use text with an `ns` suffix. JSON and JSONL retain nested structures; CSV, TSV and XLSX encode nested fields as JSON text. For XLSX, a top-level field containing sub-microsecond time values is exported as text instead of spreadsheet date/time cells. These representation changes are reported before export and require acceptance; Parquet retains native types.
+
+CSV, TSV and XLSX fields can be locked to text, integer, number, exact decimal, boolean, date or datetime. Conversion failures become null and are reported with source row numbers and examples before import. Text locks preserve identifiers such as 00123. XLSX date and number display formatting is not retained as a spreadsheet style.
+
+Decimal locks use a shared scale and at most 38 digits. DataKit chooses the smallest scale that exactly represents the most values; values that cannot fit are reported and become null. Datetime locks accept ISO-style timestamps at microsecond precision. Offset-aware timestamps are converted to UTC; if a field mixes aware and timezone-free timestamps, the timezone-free values are reported and become null rather than being assigned a timezone. Fractions longer than six digits are reported instead of silently truncated.
+
+Date locks accept ISO dates and timezone-free ISO timestamps; extracting a date from an offset-aware timestamp requires an explicit preprocessing choice. Number locks accept finite floating-point values; NaN, infinity and overflow are reported and become null.
+
+Excel integer and fractional numeric cells can share a numeric field if every source value is exactly representable. A type lock reads these cells from their original parsed values. Other mixed source types in XLSX or SQLite and values that do not fit the inferred type are represented as text, with a warning in the workbench. SDK callers must supply a `warnings` list to accept and inspect this conversion. CLI callers must use `--allow-invalid` or the pipeline input option `allow_invalid`.
+
+CSV and TSV imports also flag numeric fields when leading zeros are lost or high-precision/scientific notation changes the numeric value during float inference. The warning includes a count and sample records; lock identifiers to text or use exact decimal where appropriate. Inferred numeric or datetime fields require an additional text read for these checks.
+
+When automatic datetime inference encounters fractions longer than six digits, DataKit keeps that whole field as text and reports the choice instead of truncating precision. Inferred timestamps with nonzero UTC offsets are normalized to UTC and reported; lock the field to text to preserve the original offset spelling.
+
+CSV/TSV diagnostic `row` values are record ordinals including the header. Where a second parser confirms the record alignment, examples also include `line_start` and `line_end` physical line numbers, including multiline quoted records. If alignment cannot be confirmed, the interface labels the ordinal as a record rather than a physical line. XLSX diagnostics use worksheet row numbers.
+
+Empty or duplicate CSV/TSV/XLSX field names are made usable and unique. The import preview reports source-to-output name changes. SDK and CLI callers must explicitly accept these warnings; field type locks refer to the resulting output names.
+
+JSON input is an array of objects; JSONL is one object per nonempty line. Records up to 16 million characters are checked individually against inferred output, including nested values, using exact decimal parsing. Changes are reported; duplicate object keys are rejected. The comparison reads the source incrementally, although the import engine still loads the resulting table into memory. Select affected fields as JSON text to preserve numeric precision and nested values: values become JSON literals, so strings include quotes, JSON null becomes `null` text, and a missing field remains null. Whitespace and numeric spelling may change. Selected fields are converted before type inference, using a temporary file; other fields must still be readable by Polars and sufficient temporary disk space is required. If preview fails, enter an exact field name to preserve it and retry.
+
+XLSX import allows at most 10,000 archive entries, 1 GiB total expanded size, 512 MiB per entry and 5 million cells per sheet, counting the rectangular area read from sparse sheets. Encrypted workbooks and XML with DTD or entity declarations are rejected. Split oversized workbooks before importing; these limits do not guarantee that every file within them fits available memory.
+
+## Output fields and merging
+
+Search and page through source field mappings, export field choices, and wide read-back previews in the format converter. With merged output, you can select any mapped field. Rows from a source without that field keep a null value in the output. Separate outputs with an explicit field selection use fields common to all mapped sources. An empty selection exports all fields.
+
+Preview and export read the selected fields from the pinned dataset revisions before merging. The workbench checks the cumulative decoded input and the merged frame against the 512 MiB processing limit. Type-coercion warnings cover the fields used in the output.
+
+Comparison keys must have the same field types in both datasets. Nulls, blank strings, and non-finite numbers cannot identify rows. For a duplicate key, the workbench links to both the first record and the duplicate. Comparison previews and report exports check both source snapshots against a combined 512 MiB processing limit. Preview calculation checks cancellation and its 120-second time limit at safe boundaries.
+
+## Spreadsheet formula safety
+
+The optional CSV/TSV spreadsheet-safe mode checks output headers and text cells after binary, duration and nested values have been converted to their output representation. Formula-like text is prefixed with an apostrophe and reported before export. If protected header names would collide, rename the fields before exporting.
+
+CSV/TSV exports preserve literal text by default. Optional spreadsheet-safe export prefixes formula-like text cells with an apostrophe. This changes the exported value, so preview the affected fields and count before accepting it. XLSX exports write strings as text cells.
+
+SQL CSV downloads distinguish null (unquoted empty field) from an empty string (quoted empty field). Non-finite numbers and binary values are represented as text, with binary encoded as Base64. Optional spreadsheet formula protection prefixes formula-like text and field names with an apostrophe, changing the exported text.
+
+## 简体中文
+
+本页说明 DataKit 0.1.x 的实际格式行为。若导出可能改变值或表示方式，转换器会按目标格式预览并列出警告。需要尽量保留推断字段类型时，优先选择 Parquet。
+
+| 格式 | 导入 | 导出 | 行为与限制 |
+| --- | --- | --- | --- |
+| CSV | 支持 | 支持 | 第一行作为表头。编码与分隔符自动识别属于启发式检测，可手动覆盖。可关闭类型识别或逐字段锁定类型。在文本字段中，未加引号的空字段读取为空值，带引号的空字段（`""`）读取为空字符串。CSV 没有统一的空值标记约定；`NULL`、`NA` 等默认仍作为文本。 |
+| TSV | 支持 | 支持 | 与 CSV 相同，默认使用制表符。导出时可选择一个 ASCII 字符作为分隔符。 |
+| XLSX | 支持 | 支持 | 导入时可选择多个工作表。公式读取缓存值，DataKit 不会重算公式。导出会创建名为 Data 的工作表，字符串以文本单元格写入。Excel 每张表最多 1,048,575 条数据行、16,384 列、每格 32,767 字符；超大行数可拆分。预览会提示可能被截短、删除、置空或改存为文本的内容。 |
+| JSON | 支持 | 支持 | 读取和写入以记录数组表示的数据。Polars 支持的嵌套值会保留。Decimal 和二进制导出为文本表示；非有限数字写为 null。空数组无法保留字段 schema。 |
+| JSON Lines | 支持 | 支持 | 每行一个 JSON 对象。Polars 支持的嵌套值会保留。Decimal 和二进制导出为文本表示；非有限数字写为 null。 |
+| Parquet | 支持 | 支持 | 推荐用于保留字段类型和嵌套值。 |
+| SQLite | 支持，只读 | 不支持 | 选择普通数据表导入。DataKit 以只读方式打开来源，不执行用户提供的 SQL。 |
+
+### 导入字段类型锁定
+
+转换预览会检查 CSV、TSV、JSON 和 JSONL 输出中所选的全部文本能否使用指定的非 UTF-8 编码。提示的行号对应合并后、拆分前的各输出表。
+
+纳秒日期时间和时间值（包括列表、数组和对象中的值）导出时使用保留九位小数秒的 ISO 文本，纳秒时长使用带 `ns` 后缀的文本。JSON、JSONL 保留嵌套结构；CSV、TSV 和 XLSX 将嵌套字段保存为 JSON 文本。XLSX 中含微秒以下精度的顶层时间字段改为文本单元格。这些表示变化会在导出前提示并要求确认；Parquet 保留原生类型。
+
+CSV、TSV 和 XLSX 字段可锁定为文本、整数、数值、精确小数、布尔、日期或日期时间。转换失败值按空值导入，并在导入前显示原文件行号和示例。文本锁定可保留 00123 这样的编号。XLSX 的日期和数字显示样式不会保留。
+
+精确小数使用统一小数位数，最多 38 位。系统选择能精确保留最多数值的最小小数位数，无法容纳的值会报告并转为空值。日期时间锁定接受微秒精度的 ISO 格式时间：带时区值转换为 UTC；若同一字段混有带时区和无时区时间，无时区值会报告并转为空值，不会擅自指定时区。超过六位小数秒的值会报告，不会静默截断。
+
+日期锁定接受 ISO 日期和无时区 ISO 时间；带时区时间需要先明确处理，再提取日期。数值锁定只接受有限浮点数，NaN、无穷大和溢出值会报告并转为空值。
+
+Excel 的整数和带小数的数字单元格可以共用一个数值字段，前提是推断类型能精确表示全部源值。字段锁定使用原始解析值。XLSX 或 SQLite 中其他混合类型及推断类型无法精确表示的值会先转为文本，工作台在导入前提示。SDK 调用者需要提供 `warnings` 列表才能接受并检查此转换。CLI 需使用 `--allow-invalid` 或流水线输入选项 `allow_invalid`。
+
+CSV 和 TSV 的数值推断若去掉前导零，或将高精度数值、科学记数法转为浮点数时改变数值，也会显示数量和样例；编号可锁定为文本，适用时数值可锁定为精确小数。为执行这些检查，推断出数值或日期时间字段时会额外按文本读取一次。
+
+自动识别日期时间时，若小数秒超过六位，整个字段会保留为文本并提示，避免精度被截断。自动识别到非零时区偏移时，会转换为 UTC 并提示；如需保留原偏移写法，可将字段锁定为文本。
+
+CSV/TSV 诊断中的 `row` 是包含表头的记录序号。第二解析器确认记录对齐后，样例还会给出 `line_start` 和 `line_end` 物理行号，包括跨行引号字段；无法确认时，界面会标为记录序号。XLSX 诊断使用工作表行号。
+
+CSV/TSV/XLSX 中的空表头或重复表头会转换为可用且唯一的字段名，导入预览会列出原名称与输出名称的对应关系。SDK 和 CLI 调用者需要明确接受这些提示；类型锁定使用转换后的字段名。
+
+JSON 输入为对象数组，JSONL 每个非空行是一个对象。每条不超过 1600 万字符的记录会使用精确小数解析，逐条对照推断前后的值和嵌套结构；变化会提示，重复对象键会被拒绝。比对过程增量读取来源，但导入引擎仍会将结果表加载到内存。可将受影响字段选为 JSON 文本以保留数值精度和嵌套值：字符串包含 JSON 引号，JSON null 转为文本 `null`，缺失字段仍为空值。空格和数字写法可能改变。所选字段会在类型推断前转换，并使用临时文件；其他字段仍须能由 Polars 读取，且需要足够的临时磁盘空间。预览失败时，可输入准确字段名进行保留并重试。
+
+XLSX 导入最多允许 10,000 个压缩包条目、解压后合计 1 GiB、单个条目 512 MiB，以及每张表 500 万个单元格；稀疏表按实际读取的矩形区域计数。加密工作簿及含 DTD 或实体声明的 XML 会被拒绝。超限时请先拆分工作簿；在限额内也不保证一定适合所有设备的可用内存。
+
+### 输出字段与合并
+
+格式转换器的源字段映射、导出字段和宽表回读预览支持搜索及翻页。合并导出可选择任意映射后的字段，来源缺少该字段的记录会保留，对应的值为空。分开导出时，显式选择的字段须存在于各份映射后的来源中。未选择字段时导出全部字段。
+
+预览与导出会在合并前从绑定的数据集版本读取所选字段。工作台按 512 MiB 上限检查已解码输入的累计大小和合并结果的估算大小。类型转换提示覆盖实际输出字段。
+
+两个数据集的对比键字段须采用相同类型。空值、空字符串、纯空白文本和非有限数值无法用于标识行。出现重复键时，工作台提供首条记录和重复记录的定位入口。对比预览及报告导出合计按 512 MiB 检查两个源快照。预览会在安全边界检查取消请求和 120 秒超时。
+
+### 表格公式安全
+
+CSV/TSV 默认保留文本字面值。可选的表格软件安全导出会检查表头，以及二进制、时长和嵌套值转换后的实际输出文本；类似公式的文本会加前置单引号，这会改变输出值。确认前请查看预览中的字段和数量；若处理后字段名冲突，需先重命名。XLSX 会将字符串写为文本单元格。
+
+SQL CSV 下载区分空值（未加引号的空字段）和空字符串（带引号的空字段）。非有限数值和二进制值以文本表示，二进制使用 Base64。可选表格公式保护会在类似公式的文本及字段名前添加单引号，并因此改变输出文本。

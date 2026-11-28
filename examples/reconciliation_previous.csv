@@ -1,0 +1,5 @@
+order_id,amount,currency,status
+00121,18.00,USD,paid
+00122,20.00,USD,paid
+00123,31.99,USD,paid
+00124,50.00,USD,pending

@@ -1,0 +1,27 @@
+{
+  "name": "@hanziva/datakit-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/write-notices.mjs && vite",
+    "build": "node scripts/write-notices.mjs && tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@codemirror/lang-sql": "^6.10.0",
+    "@fontsource-variable/inter": "^5.2.0",
+    "@fontsource/ibm-plex-mono": "^5.2.0",
+    "@tanstack/react-virtual": "^3.13.0",
+    "codemirror": "^6.0.2",
+    "echarts": "^6.0.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  }
+}

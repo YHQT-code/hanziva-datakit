@@ -1,0 +1,1285 @@
+order_id,order_date,region,product,quantity,unit_price,currency,status
+ORD-10001,2025-01-01,North America,Insulated Bottle,3,74.90,USD,Delivered
+ORD-10002,2025-01-01,North America,Daily Tote,8,92.90,USD,Shipped
+ORD-10003,2025-01-01,Latin America,Wool Blanket,6,94.90,USD,Pending
+ORD-10004,2025-01-01,Latin America,Daily Tote,3,22.90,USD,Pending
+ORD-10005,2025-01-01,North America,Daily Tote,3,27.90,USD,Shipped
+ORD-10006,2025-01-01,Latin America,Travel Pouch,7,91.90,USD,Returned
+ORD-10007,2025-01-01,Asia Pacific,Wool Blanket,3,63.90,SGD,Shipped
+ORD-10008,2025-01-01,North America,Travel Pouch,1,36.90,USD,Shipped
+ORD-10009,2025-01-01,North America,Wool Blanket,2,89.90,USD,Delivered
+ORD-10010,2025-01-01,North America,Trail Backpack,8,57.90,USD,Delivered
+ORD-10011,2025-01-01,Latin America,Travel Pouch,3,25.90,USD,Delivered
+ORD-10012,2025-01-02,North America,Wool Blanket,5,62.90,USD,Delivered
+ORD-10013,2025-01-02,North America,Wool Blanket,2,53.90,USD,Delivered
+ORD-10014,2025-01-02,Asia Pacific,Desk Organizer,7,20.90,SGD,Delivered
+ORD-10015,2025-01-02,Latin America,Wool Blanket,2,60.90,USD,Shipped
+ORD-10016,2025-01-02,North America,Desk Organizer,3,88.90,USD,Pending
+ORD-10017,2025-01-02,North America,Desk Organizer,9,69.90,USD,Delivered
+ORD-10018,2025-01-02,North America,Travel Pouch,1,28.90,USD,Pending
+ORD-10019,2025-01-02,North America,Travel Pouch,1,58.90,USD,Shipped
+ORD-10020,2025-01-02,Latin America,Insulated Bottle,8,58.90,USD,Pending
+ORD-10021,2025-01-02,Latin America,Trail Backpack,1,26.90,USD,Delivered
+ORD-10022,2025-01-02,Latin America,Travel Pouch,7,48.90,USD,Delivered
+ORD-10023,2025-01-03,Latin America,Insulated Bottle,7,59.90,USD,Shipped
+ORD-10024,2025-01-03,Europe,Travel Pouch,1,44.90,EUR,Pending
+ORD-10025,2025-01-03,Europe,Insulated Bottle,4,42.90,EUR,Returned
+ORD-10026,2025-01-03,Latin America,Travel Pouch,1,73.90,USD,Delivered
+ORD-10027,2025-01-03,North America,Trail Backpack,1,84.90,USD,Pending
+ORD-10028,2025-01-03,North America,Wool Blanket,6,48.90,USD,Shipped
+ORD-10029,2025-01-03,Latin America,Daily Tote,3,46.90,USD,Shipped
+ORD-10030,2025-01-03,Europe,Trail Backpack,7,40.90,EUR,Delivered
+ORD-10031,2025-01-03,North America,Trail Backpack,3,63.90,USD,Shipped
+ORD-10032,2025-01-03,Asia Pacific,Insulated Bottle,9,32.90,SGD,Delivered
+ORD-10033,2025-01-03,Europe,Desk Organizer,4,40.90,EUR,Shipped
+ORD-10034,2025-01-04,North America,Insulated Bottle,8,49.90,USD,Pending
+ORD-10035,2025-01-04,North America,Daily Tote,6,33.90,USD,Delivered
+ORD-10036,2025-01-04,North America,Desk Organizer,4,75.90,USD,Returned
+ORD-10037,2025-01-04,Europe,Insulated Bottle,8,53.90,EUR,Delivered
+ORD-10038,2025-01-04,Latin America,Insulated Bottle,9,77.90,USD,Pending
+ORD-10039,2025-01-04,Latin America,Desk Organizer,7,81.90,USD,Pending
+ORD-10040,2025-01-04,North America,Travel Pouch,3,92.90,USD,Delivered
+ORD-10041,2025-01-04,North America,Desk Organizer,2,44.90,USD,Shipped
+ORD-10042,2025-01-04,Europe,Wool Blanket,9,22.90,EUR,Shipped
+ORD-10043,2025-01-04,Latin America,Daily Tote,7,53.90,USD,Shipped
+ORD-10044,2025-01-04,Latin America,Daily Tote,5,78.90,USD,Shipped
+ORD-10045,2025-01-05,Asia Pacific,Insulated Bottle,6,61.90,SGD,Shipped
+ORD-10046,2025-01-05,Latin America,Desk Organizer,8,56.90,USD,Delivered
+ORD-10047,2025-01-05,Europe,Travel Pouch,8,,EUR,Shipped
+ORD-10048,2025-01-05,Asia Pacific,Daily Tote,4,90.90,SGD,Shipped
+ORD-10049,2025-01-05,North America,Travel Pouch,5,31.90,USD,Delivered
+ORD-10050,2025-01-05,Europe,Travel Pouch,3,90.90,EUR,Delivered
+ORD-10051,2025-01-05,Europe,Insulated Bottle,8,64.90,EUR,Pending
+ORD-10052,2025-01-05,Europe,Insulated Bottle,2,80.90,EUR,Delivered
+ORD-10053,2025-01-05,North America,Daily Tote,5,79.90,USD,Delivered
+ORD-10054,2025-01-05,Asia Pacific,Trail Backpack,3,88.90,SGD,Delivered
+ORD-10055,2025-01-05,Latin America,Trail Backpack,7,88.90,USD,Delivered
+ORD-10056,2025-01-06,Latin America,Wool Blanket,8,84.90,USD,Delivered
+ORD-10057,2025-01-06,North America,Trail Backpack,8,76.90,USD,Pending
+ORD-10058,2025-01-06,Asia Pacific,Trail Backpack,4,72.90,SGD,Delivered
+ORD-10059,2025-01-06,Latin America,Daily Tote,3,38.90,USD,Delivered
+ORD-10060,2025-01-06,North America,Insulated Bottle,6,20.90,USD,Shipped
+ORD-10061,2025-01-06,Asia Pacific,Travel Pouch,1,60.90,SGD,Shipped
+ORD-10062,2025-01-06,North America,Daily Tote,8,22.90,USD,Shipped
+ORD-10063,2025-01-06,North America,Travel Pouch,2,40.90,USD,Delivered
+ORD-10064,2025-01-06,Europe,Trail Backpack,7,20.90,EUR,Pending
+ORD-10065,2025-01-06,North America,Insulated Bottle,1,24.90,USD,Delivered
+ORD-10066,2025-01-06,Europe,Insulated Bottle,5,65.90,EUR,Delivered
+ORD-10067,2025-01-07,Europe,Desk Organizer,6,77.90,EUR,Delivered
+ORD-10068,2025-01-07,Latin America,Desk Organizer,7,57.90,USD,Delivered
+ORD-10069,2025-01-07,Europe,Daily Tote,7,77.90,EUR,Pending
+ORD-10070,2025-01-07,Europe,Daily Tote,1,89.90,EUR,Shipped
+ORD-10071,2025-01-07,North America,Trail Backpack,8,24.90,USD,Delivered
+ORD-10072,2025-01-07,North America,Trail Backpack,5,79.90,USD,Pending
+ORD-10073,2025-01-07,Latin America,Travel Pouch,8,16.90,USD,Shipped
+ORD-10074,2025-01-07,Asia Pacific,Trail Backpack,7,26.90,SGD,Shipped
+ORD-10075,2025-01-07,North America,Desk Organizer,2,70.90,USD,Shipped
+ORD-10076,2025-01-07,North America,Travel Pouch,2,86.90,USD,Delivered
+ORD-10077,2025-01-07,Latin America,Wool Blanket,1,60.90,USD,Delivered
+ORD-10078,2025-01-08,Asia Pacific,Insulated Bottle,5,69.90,SGD,Delivered
+ORD-10079,2025-01-08,Latin America,Desk Organizer,2,18.90,USD,Delivered
+ORD-10080,2025-01-08,North America,Trail Backpack,7,49.90,USD,Shipped
+ORD-10081,2025-01-08,Asia Pacific,Trail Backpack,6,72.90,SGD,Delivered
+ORD-10082,2025-01-08,North America,Desk Organizer,7,53.90,USD,Delivered
+ORD-10083,2025-01-08,Asia Pacific,Trail Backpack,6,20.90,SGD,Delivered
+ORD-10084,2025-01-08,Europe,Wool Blanket,2,68.90,EUR,Delivered
+ORD-10085,2025-01-08,Latin America,Insulated Bottle,2,78.90,USD,Delivered
+ORD-10086,2025-01-08,Europe,Trail Backpack,8,69.90,EUR,Delivered
+ORD-10087,2025-01-08,Europe,Travel Pouch,5,48.90,EUR,Delivered
+ORD-10088,2025-01-08,Latin America,Trail Backpack,6,56.90,USD,Shipped
+ORD-10089,2025-01-09,Latin America,Wool Blanket,8,47.90,USD,Delivered
+ORD-10090,2025-01-09,Latin America,Daily Tote,1,17.90,USD,Delivered
+ORD-10091,2025-01-09,North America,Travel Pouch,5,39.90,USD,Delivered
+ORD-10092,2025-01-09,Asia Pacific,Travel Pouch,9,91.90,SGD,Delivered
+ORD-10093,2025-01-09,Latin America,Wool Blanket,1,49.90,USD,Pending
+ORD-10094,2025-01-09,Europe,Wool Blanket,6,,EUR,Delivered
+ORD-10095,2025-01-09,North America,Wool Blanket,9,37.90,USD,Shipped
+ORD-10096,2025-01-09,Europe,Trail Backpack,8,58.90,EUR,Shipped
+ORD-10097,2025-01-09,Europe,Trail Backpack,2,49.90,EUR,Shipped
+ORD-10098,2025-01-09,Latin America,Wool Blanket,1,36.90,USD,Shipped
+ORD-10099,2025-01-09,Asia Pacific,Wool Blanket,3,82.90,SGD,Pending
+ORD-10100,2025-01-10,Asia Pacific,Trail Backpack,6,93.90,SGD,Delivered
+ORD-10101,2025-01-10,Asia Pacific,Trail Backpack,8,90.90,SGD,Shipped
+ORD-10102,2025-01-10,North America,Travel Pouch,3,77.90,USD,Delivered
+ORD-10103,2025-01-10,Asia Pacific,Insulated Bottle,1,65.90,SGD,Shipped
+ORD-10104,2025-01-10,Latin America,Wool Blanket,6,55.90,USD,Pending
+ORD-10105,2025-01-10,North America,Travel Pouch,4,38.90,USD,Pending
+ORD-10106,2025-01-10,Asia Pacific,Trail Backpack,9,71.90,SGD,Delivered
+ORD-10107,2025-01-10,North America,Daily Tote,6,52.90,USD,Delivered
+ORD-10108,2025-01-10,Europe,Travel Pouch,7,85.90,EUR,Delivered
+ORD-10109,2025-01-10,Latin America,Insulated Bottle,4,45.90,USD,Delivered
+ORD-10110,2025-01-10,Latin America,Trail Backpack,5,55.90,USD,Pending
+ORD-10111,2025-01-11,Latin America,Desk Organizer,6,30.90,USD,Delivered
+ORD-10112,2025-01-11,North America,Insulated Bottle,6,42.90,USD,Shipped
+ORD-10113,2025-01-11,Latin America,Wool Blanket,1,88.90,USD,Delivered
+ORD-10114,2025-01-11,North America,Trail Backpack,8,66.90,USD,Pending
+ORD-10115,2025-01-11,Europe,Desk Organizer,3,22.90,EUR,Pending
+ORD-10116,2025-01-11,Latin America,Insulated Bottle,2,82.90,USD,Shipped
+ORD-10117,2025-01-11,Asia Pacific,Trail Backpack,8,27.90,SGD,Delivered
+ORD-10118,2025-01-11,Asia Pacific,Desk Organizer,8,94.90,SGD,Delivered
+ORD-10119,2025-01-11,Asia Pacific,Desk Organizer,6,26.90,SGD,Delivered
+ORD-10120,2025-01-11,Asia Pacific,Travel Pouch,6,93.90,SGD,Delivered
+ORD-10121,2025-01-11,North America,Desk Organizer,1,41.90,USD,Shipped
+ORD-10122,2025-01-12,Asia Pacific,Travel Pouch,7,73.90,SGD,Pending
+ORD-10123,2025-01-12,Europe,Desk Organizer,9,26.90,EUR,Pending
+ORD-10124,2025-01-12,Europe,Trail Backpack,8,45.90,EUR,Delivered
+ORD-10125,2025-01-12,Asia Pacific,Daily Tote,6,36.90,SGD,Delivered
+ORD-10126,2025-01-12,Europe,Daily Tote,9,21.90,EUR,Shipped
+ORD-10127,2025-01-12,North America,Daily Tote,1,51.90,USD,Delivered
+ORD-10128,2025-01-12,Latin America,Insulated Bottle,3,57.90,USD,Shipped
+ORD-10129,2025-01-12,Latin America,Desk Organizer,9,93.90,USD,Delivered
+ORD-10130,2025-01-12,Latin America,Trail Backpack,6,51.90,USD,Pending
+ORD-10131,2025-01-12,Asia Pacific,Desk Organizer,3,62.90,SGD,Delivered
+ORD-10132,2025-01-12,Latin America,Daily Tote,9,92.90,USD,Pending
+ORD-10133,2025-01-13,Europe,Desk Organizer,1,85.90,EUR,Delivered
+ORD-10134,2025-01-13,North America,Wool Blanket,5,29.90,USD,Delivered
+ORD-10135,2025-01-13,North America,Daily Tote,4,65.90,USD,Delivered
+ORD-10136,2025-01-13,Europe,Travel Pouch,8,82.90,EUR,Shipped
+ORD-10137,2025-01-13,Europe,Travel Pouch,9,48.90,EUR,Pending
+ORD-10138,2025-01-13,North America,Travel Pouch,5,48.90,USD,Delivered
+ORD-10139,2025-01-13,Latin America,Insulated Bottle,9,16.90,USD,Delivered
+ORD-10140,2025-01-13,North America,Insulated Bottle,2,30.90,USD,Shipped
+ORD-10141,2025-01-13,Asia Pacific,Desk Organizer,2,,SGD,Pending
+ORD-10142,2025-01-13,Europe,Insulated Bottle,1,50.90,EUR,Delivered
+ORD-10143,2025-01-13,Europe,Trail Backpack,2,42.90,EUR,Delivered
+ORD-10144,2025-01-14,Latin America,Travel Pouch,9,48.90,USD,Pending
+ORD-10145,2025-01-14,North America,Insulated Bottle,2,78.90,USD,Delivered
+ORD-10146,2025-01-14,Europe,Insulated Bottle,4,50.90,EUR,Delivered
+ORD-10147,2025-01-14,Latin America,Desk Organizer,7,19.90,USD,Pending
+ORD-10148,2025-01-14,Latin America,Insulated Bottle,7,30.90,USD,Delivered
+ORD-10149,2025-01-14,North America,Trail Backpack,8,68.90,USD,Delivered
+ORD-10150,2025-01-14,Europe,Daily Tote,7,30.90,EUR,Delivered
+ORD-10151,2025-01-14,Asia Pacific,Daily Tote,4,37.90,SGD,Shipped
+ORD-10152,2025-01-14,North America,Trail Backpack,7,21.90,USD,Delivered
+ORD-10153,2025-01-14,Latin America,Desk Organizer,6,33.90,USD,Delivered
+ORD-10154,2025-01-14,Europe,Insulated Bottle,2,63.90,EUR,Shipped
+ORD-10155,2025-01-15,Asia Pacific,Daily Tote,6,44.90,SGD,Delivered
+ORD-10156,2025-01-15,Europe,Desk Organizer,5,45.90,EUR,Delivered
+ORD-10157,2025-01-15,North America,Trail Backpack,5,75.90,USD,Shipped
+ORD-10158,2025-01-15,Asia Pacific,Travel Pouch,4,72.90,SGD,Delivered
+ORD-10159,2025-01-15,Europe,Wool Blanket,1,79.90,EUR,Shipped
+ORD-10160,2025-01-15,North America,Wool Blanket,7,76.90,USD,Delivered
+ORD-10161,2025-01-15,North America,Desk Organizer,5,32.90,USD,Returned
+ORD-10162,2025-01-15,Asia Pacific,Insulated Bottle,8,70.90,SGD,Shipped
+ORD-10163,2025-01-15,North America,Desk Organizer,8,16.90,USD,Delivered
+ORD-10164,2025-01-15,Latin America,Daily Tote,5,79.90,USD,Pending
+ORD-10165,2025-01-15,Asia Pacific,Daily Tote,7,67.90,SGD,Shipped
+ORD-10166,2025-01-16,Latin America,Desk Organizer,1,89.90,USD,Delivered
+ORD-10167,2025-01-16,North America,Trail Backpack,1,37.90,USD,Delivered
+ORD-10168,2025-01-16,Asia Pacific,Desk Organizer,9,43.90,SGD,Shipped
+ORD-10169,2025-01-16,Asia Pacific,Insulated Bottle,2,91.90,SGD,Pending
+ORD-10170,2025-01-16,North America,Travel Pouch,8,59.90,USD,Delivered
+ORD-10171,2025-01-16,Europe,Desk Organizer,6,17.90,EUR,Shipped
+ORD-10172,2025-01-16,North America,Travel Pouch,6,87.90,USD,Delivered
+ORD-10173,2025-01-16,North America,Insulated Bottle,4,81.90,USD,Pending
+ORD-10174,2025-01-16,Europe,Desk Organizer,2,16.90,EUR,Pending
+ORD-10175,2025-01-16,Latin America,Wool Blanket,4,52.90,USD,Shipped
+ORD-10176,2025-01-16,Asia Pacific,Wool Blanket,2,91.90,SGD,Delivered
+ORD-10177,2025-01-17,Europe,Trail Backpack,1,88.90,EUR,Pending
+ORD-10178,2025-01-17,North America,Daily Tote,3,30.90,USD,Delivered
+ORD-10179,2025-01-17,North America,Daily Tote,2,94.90,USD,Shipped
+ORD-10180,2025-01-17,North America,Trail Backpack,1,85.90,USD,Delivered
+ORD-10181,2025-01-17,North America,Insulated Bottle,3,53.90,USD,Delivered
+ORD-10182,2025-01-17,Asia Pacific,Travel Pouch,2,68.90,SGD,Pending
+ORD-10183,2025-01-17,Asia Pacific,Wool Blanket,3,84.90,SGD,Shipped
+ORD-10184,2025-01-17,Latin America,Trail Backpack,6,50.90,USD,Delivered
+ORD-10185,2025-01-17,Europe,Daily Tote,5,66.90,EUR,Delivered
+ORD-10186,2025-01-17,Asia Pacific,Insulated Bottle,2,28.90,SGD,Shipped
+ORD-10187,2025-01-17,Latin America,Insulated Bottle,1,29.90,USD,Delivered
+ORD-10188,2025-01-18,Asia Pacific,Trail Backpack,8,,SGD,Returned
+ORD-10189,2025-01-18,North America,Wool Blanket,9,72.90,USD,Delivered
+ORD-10190,2025-01-18,Asia Pacific,Wool Blanket,6,39.90,SGD,Pending
+ORD-10191,2025-01-18,Europe,Wool Blanket,5,87.90,EUR,Delivered
+ORD-10192,2025-01-18,North America,Insulated Bottle,6,52.90,USD,Pending
+ORD-10193,2025-01-18,North America,Travel Pouch,3,17.90,USD,Delivered
+ORD-10194,2025-01-18,Latin America,Insulated Bottle,8,16.90,USD,Delivered
+ORD-10195,2025-01-18,Europe,Trail Backpack,2,92.90,EUR,Shipped
+ORD-10196,2025-01-18,Europe,Daily Tote,1,76.90,EUR,Delivered
+ORD-10197,2025-01-18,Europe,Trail Backpack,5,90.90,EUR,Pending
+ORD-10198,2025-01-18,Asia Pacific,Insulated Bottle,2,41.90,SGD,Shipped
+ORD-10199,2025-01-19,Asia Pacific,Wool Blanket,1,51.90,SGD,Delivered
+ORD-10200,2025-01-19,Asia Pacific,Trail Backpack,7,53.90,SGD,Delivered
+ORD-10201,2025-01-19,Latin America,Travel Pouch,8,71.90,USD,Delivered
+ORD-10202,2025-01-19,Asia Pacific,Daily Tote,2,92.90,SGD,Delivered
+ORD-10203,2025-01-19,Europe,Insulated Bottle,5,54.90,EUR,Shipped
+ORD-10204,2025-01-19,Europe,Travel Pouch,9,83.90,EUR,Shipped
+ORD-10205,2025-01-19,Europe,Daily Tote,8,80.90,EUR,Delivered
+ORD-10206,2025-01-19,Latin America,Trail Backpack,2,28.90,USD,Delivered
+ORD-10207,2025-01-19,Latin America,Travel Pouch,5,30.90,USD,Delivered
+ORD-10208,2025-01-19,Latin America,Daily Tote,1,47.90,USD,Delivered
+ORD-10209,2025-01-19,North America,Insulated Bottle,8,68.90,USD,Delivered
+ORD-10210,2025-01-20,Asia Pacific,Travel Pouch,4,71.90,SGD,Delivered
+ORD-10211,2025-01-20,Latin America,Wool Blanket,9,81.90,USD,Delivered
+ORD-10212,2025-01-20,Latin America,Wool Blanket,5,76.90,USD,Delivered
+ORD-10213,2025-01-20,Asia Pacific,Wool Blanket,9,76.90,SGD,Shipped
+ORD-10214,2025-01-20,North America,Trail Backpack,5,57.90,USD,Returned
+ORD-10215,2025-01-20,Europe,Trail Backpack,9,71.90,EUR,Shipped
+ORD-10216,2025-01-20,Asia Pacific,Daily Tote,5,30.90,SGD,Delivered
+ORD-10217,2025-01-20,Europe,Daily Tote,6,78.90,EUR,Delivered
+ORD-10218,2025-01-20,Latin America,Desk Organizer,8,21.90,USD,Shipped
+ORD-10219,2025-01-20,Latin America,Insulated Bottle,6,44.90,USD,Shipped
+ORD-10220,2025-01-20,North America,Trail Backpack,2,33.90,USD,Delivered
+ORD-10221,2025-01-21,Latin America,Desk Organizer,7,21.90,USD,Pending
+ORD-10222,2025-01-21,North America,Daily Tote,2,48.90,USD,Pending
+ORD-10223,2025-01-21,Europe,Insulated Bottle,3,53.90,EUR,Shipped
+ORD-10224,2025-01-21,Asia Pacific,Travel Pouch,5,57.90,SGD,Delivered
+ORD-10225,2025-01-21,Europe,Travel Pouch,9,40.90,EUR,Pending
+ORD-10226,2025-01-21,Europe,Desk Organizer,6,67.90,EUR,Delivered
+ORD-10227,2025-01-21,North America,Trail Backpack,1,28.90,USD,Pending
+ORD-10228,2025-01-21,Asia Pacific,Travel Pouch,2,25.90,SGD,Delivered
+ORD-10229,2025-01-21,Latin America,Desk Organizer,4,76.90,USD,Delivered
+ORD-10230,2025-01-21,Asia Pacific,Travel Pouch,8,86.90,SGD,Delivered
+ORD-10231,2025-01-21,Europe,Insulated Bottle,6,75.90,EUR,Delivered
+ORD-10232,2025-01-22,North America,Trail Backpack,8,78.90,USD,Pending
+ORD-10233,2025-01-22,Latin America,Daily Tote,7,83.90,USD,Pending
+ORD-10234,2025-01-22,Asia Pacific,Insulated Bottle,7,15.90,SGD,Delivered
+ORD-10235,2025-01-22,North America,Daily Tote,8,,USD,Shipped
+ORD-10236,2025-01-22,Latin America,Trail Backpack,6,47.90,USD,Shipped
+ORD-10237,2025-01-22,North America,Daily Tote,6,38.90,USD,Shipped
+ORD-10238,2025-01-22,Europe,Insulated Bottle,5,72.90,EUR,Delivered
+ORD-10239,2025-01-22,Europe,Insulated Bottle,7,90.90,EUR,Delivered
+ORD-10240,2025-01-22,Latin America,Trail Backpack,4,30.90,USD,Shipped
+ORD-10241,2025-01-22,Latin America,Travel Pouch,1,41.90,USD,Pending
+ORD-10242,2025-01-22,North America,Desk Organizer,1,58.90,USD,Delivered
+ORD-10243,2025-01-23,Asia Pacific,Daily Tote,3,42.90,SGD,Delivered
+ORD-10244,2025-01-23,Europe,Daily Tote,9,50.90,EUR,Delivered
+ORD-10245,2025-01-23,Latin America,Desk Organizer,2,81.90,USD,Delivered
+ORD-10246,2025-01-23,Asia Pacific,Desk Organizer,9,88.90,SGD,Delivered
+ORD-10247,2025-01-23,Europe,Insulated Bottle,2,25.90,EUR,Delivered
+ORD-10248,2025-01-23,Asia Pacific,Desk Organizer,4,82.90,SGD,Pending
+ORD-10249,2025-01-23,Asia Pacific,Trail Backpack,7,90.90,SGD,Delivered
+ORD-10250,2025-01-23,Europe,Desk Organizer,7,20.90,EUR,Shipped
+ORD-10251,2025-01-23,Asia Pacific,Wool Blanket,9,24.90,SGD,Returned
+ORD-10252,2025-01-23,Asia Pacific,Desk Organizer,3,53.90,SGD,Delivered
+ORD-10253,2025-01-23,Asia Pacific,Trail Backpack,4,63.90,SGD,Delivered
+ORD-10254,2025-01-24,Asia Pacific,Trail Backpack,7,89.90,SGD,Shipped
+ORD-10255,2025-01-24,North America,Wool Blanket,8,38.90,USD,Delivered
+ORD-10256,2025-01-24,Europe,Desk Organizer,1,46.90,EUR,Shipped
+ORD-10257,2025-01-24,Latin America,Trail Backpack,5,65.90,USD,Returned
+ORD-10258,2025-01-24,North America,Daily Tote,4,90.90,USD,Delivered
+ORD-10259,2025-01-24,Asia Pacific,Wool Blanket,8,60.90,SGD,Pending
+ORD-10260,2025-01-24,Europe,Wool Blanket,3,33.90,EUR,Shipped
+ORD-10261,2025-01-24,Latin America,Travel Pouch,2,73.90,USD,Shipped
+ORD-10262,2025-01-24,Asia Pacific,Wool Blanket,5,30.90,SGD,Pending
+ORD-10263,2025-01-24,Europe,Trail Backpack,2,94.90,EUR,Shipped
+ORD-10264,2025-01-24,Latin America,Travel Pouch,3,44.90,USD,Delivered
+ORD-10265,2025-01-25,Europe,Wool Blanket,1,27.90,EUR,Shipped
+ORD-10266,2025-01-25,Europe,Travel Pouch,2,43.90,EUR,Delivered
+ORD-10267,2025-01-25,Latin America,Daily Tote,6,78.90,USD,Delivered
+ORD-10268,2025-01-25,Asia Pacific,Trail Backpack,9,91.90,SGD,Shipped
+ORD-10269,2025-01-25,Asia Pacific,Travel Pouch,1,82.90,SGD,Shipped
+ORD-10270,2025-01-25,Latin America,Wool Blanket,4,65.90,USD,Delivered
+ORD-10271,2025-01-25,Europe,Daily Tote,6,68.90,EUR,Pending
+ORD-10272,2025-01-25,Asia Pacific,Daily Tote,1,90.90,SGD,Delivered
+ORD-10273,2025-01-25,North America,Desk Organizer,3,68.90,USD,Pending
+ORD-10274,2025-01-25,Europe,Daily Tote,8,92.90,EUR,Delivered
+ORD-10275,2025-01-25,Europe,Desk Organizer,9,75.90,EUR,Delivered
+ORD-10276,2025-01-26,Latin America,Daily Tote,9,28.90,USD,Pending
+ORD-10277,2025-01-26,Latin America,Wool Blanket,9,85.90,USD,Pending
+ORD-10278,2025-01-26,Asia Pacific,Insulated Bottle,8,53.90,SGD,Shipped
+ORD-10279,2025-01-26,Asia Pacific,Daily Tote,8,58.90,SGD,Pending
+ORD-10280,2025-01-26,Europe,Insulated Bottle,5,23.90,EUR,Delivered
+ORD-10281,2025-01-26,North America,Travel Pouch,4,18.90,USD,Delivered
+ORD-10282,2025-01-26,Latin America,Wool Blanket,3,,USD,Delivered
+ORD-10283,2025-01-26,Asia Pacific,Travel Pouch,7,62.90,SGD,Delivered
+ORD-10284,2025-01-26,North America,Insulated Bottle,1,48.90,USD,Delivered
+ORD-10285,2025-01-26,Asia Pacific,Insulated Bottle,7,68.90,SGD,Shipped
+ORD-10286,2025-01-26,Asia Pacific,Daily Tote,8,26.90,SGD,Shipped
+ORD-10287,2025-01-27,Europe,Daily Tote,5,74.90,EUR,Delivered
+ORD-10288,2025-01-27,Europe,Travel Pouch,9,52.90,EUR,Delivered
+ORD-10289,2025-01-27,Europe,Travel Pouch,8,91.90,EUR,Pending
+ORD-10290,2025-01-27,Asia Pacific,Trail Backpack,7,85.90,SGD,Delivered
+ORD-10291,2025-01-27,North America,Wool Blanket,4,65.90,USD,Delivered
+ORD-10292,2025-01-27,Latin America,Wool Blanket,8,65.90,USD,Shipped
+ORD-10293,2025-01-27,Asia Pacific,Wool Blanket,7,35.90,SGD,Pending
+ORD-10294,2025-01-27,Asia Pacific,Desk Organizer,7,35.90,SGD,Delivered
+ORD-10295,2025-01-27,Asia Pacific,Wool Blanket,8,60.90,SGD,Pending
+ORD-10296,2025-01-27,Asia Pacific,Trail Backpack,6,51.90,SGD,Delivered
+ORD-10297,2025-01-27,North America,Wool Blanket,8,42.90,USD,Shipped
+ORD-10298,2025-01-28,North America,Trail Backpack,6,87.90,USD,Shipped
+ORD-10299,2025-01-28,Latin America,Daily Tote,4,76.90,USD,Shipped
+ORD-10300,2025-01-28,Latin America,Daily Tote,8,43.90,USD,Delivered
+ORD-10301,2025-01-28,North America,Trail Backpack,7,39.90,USD,Pending
+ORD-10302,2025-01-28,Asia Pacific,Trail Backpack,2,38.90,SGD,Returned
+ORD-10303,2025-01-28,North America,Trail Backpack,6,70.90,USD,Returned
+ORD-10304,2025-01-28,Latin America,Insulated Bottle,6,72.90,USD,Delivered
+ORD-10305,2025-01-28,North America,Trail Backpack,1,60.90,USD,Pending
+ORD-10306,2025-01-28,Asia Pacific,Trail Backpack,5,78.90,SGD,Delivered
+ORD-10307,2025-01-28,Latin America,Desk Organizer,9,36.90,USD,Returned
+ORD-10308,2025-01-28,Latin America,Travel Pouch,4,74.90,USD,Pending
+ORD-10309,2025-01-29,Asia Pacific,Desk Organizer,5,71.90,SGD,Shipped
+ORD-10310,2025-01-29,Asia Pacific,Daily Tote,9,63.90,SGD,Shipped
+ORD-10311,2025-01-29,Asia Pacific,Wool Blanket,1,83.90,SGD,Shipped
+ORD-10312,2025-01-29,Latin America,Desk Organizer,1,67.90,USD,Shipped
+ORD-10313,2025-01-29,Asia Pacific,Insulated Bottle,2,73.90,SGD,Shipped
+ORD-10314,2025-01-29,Asia Pacific,Travel Pouch,5,72.90,SGD,Delivered
+ORD-10315,2025-01-29,Europe,Insulated Bottle,1,15.90,EUR,Pending
+ORD-10316,2025-01-29,Europe,Wool Blanket,7,61.90,EUR,Delivered
+ORD-10317,2025-01-29,North America,Wool Blanket,9,46.90,USD,Shipped
+ORD-10318,2025-01-29,North America,Wool Blanket,8,17.90,USD,Delivered
+ORD-10319,2025-01-29,Europe,Desk Organizer,3,58.90,EUR,Pending
+ORD-10320,2025-01-30,Latin America,Desk Organizer,5,60.90,USD,Delivered
+ORD-10321,2025-01-30,Europe,Desk Organizer,3,57.90,EUR,Pending
+ORD-10322,2025-01-30,Europe,Trail Backpack,3,67.90,EUR,Shipped
+ORD-10323,2025-01-30,Latin America,Desk Organizer,1,15.90,USD,Delivered
+ORD-10324,2025-01-30,North America,Desk Organizer,4,18.90,USD,Shipped
+ORD-10325,2025-01-30,Europe,Travel Pouch,4,55.90,EUR,Shipped
+ORD-10326,2025-01-30,Europe,Insulated Bottle,8,34.90,EUR,Shipped
+ORD-10327,2025-01-30,Europe,Desk Organizer,9,39.90,EUR,Delivered
+ORD-10328,2025-01-30,Latin America,Wool Blanket,1,27.90,USD,Shipped
+ORD-10329,2025-01-30,Latin America,Daily Tote,9,,USD,Shipped
+ORD-10330,2025-01-30,Asia Pacific,Daily Tote,9,65.90,SGD,Delivered
+ORD-10331,2025-01-31,Latin America,Daily Tote,9,43.90,USD,Shipped
+ORD-10332,2025-01-31,Latin America,Wool Blanket,3,55.90,USD,Delivered
+ORD-10333,2025-01-31,North America,Desk Organizer,6,42.90,USD,Delivered
+ORD-10334,2025-01-31,Europe,Travel Pouch,3,46.90,EUR,Delivered
+ORD-10335,2025-01-31,Europe,Trail Backpack,4,68.90,EUR,Shipped
+ORD-10336,2025-01-31,Latin America,Desk Organizer,8,39.90,USD,Pending
+ORD-10337,2025-01-31,North America,Insulated Bottle,9,19.90,USD,Pending
+ORD-10338,2025-01-31,Latin America,Trail Backpack,8,82.90,USD,Pending
+ORD-10339,2025-01-31,Asia Pacific,Travel Pouch,5,32.90,SGD,Delivered
+ORD-10340,2025-01-31,Europe,Trail Backpack,5,70.90,EUR,Delivered
+ORD-10341,2025-01-31,Europe,Travel Pouch,6,42.90,EUR,Delivered
+ORD-10342,2025-02-01,Latin America,Trail Backpack,1,71.90,USD,Shipped
+ORD-10343,2025-02-01,Asia Pacific,Trail Backpack,6,79.90,SGD,Shipped
+ORD-10344,2025-02-01,Europe,Travel Pouch,7,24.90,EUR,Pending
+ORD-10345,2025-02-01,Europe,Trail Backpack,7,94.90,EUR,Shipped
+ORD-10346,2025-02-01,Latin America,Wool Blanket,7,61.90,USD,Shipped
+ORD-10347,2025-02-01,North America,Insulated Bottle,6,81.90,USD,Shipped
+ORD-10348,2025-02-01,Europe,Wool Blanket,8,55.90,EUR,Pending
+ORD-10349,2025-02-01,Europe,Trail Backpack,7,30.90,EUR,Delivered
+ORD-10350,2025-02-01,Europe,Insulated Bottle,3,88.90,EUR,Delivered
+ORD-10351,2025-02-01,Asia Pacific,Wool Blanket,2,91.90,SGD,Shipped
+ORD-10352,2025-02-01,Asia Pacific,Desk Organizer,1,44.90,SGD,Delivered
+ORD-10353,2025-02-02,Asia Pacific,Insulated Bottle,2,88.90,SGD,Shipped
+ORD-10354,2025-02-02,Europe,Daily Tote,6,39.90,EUR,Returned
+ORD-10355,2025-02-02,Asia Pacific,Wool Blanket,2,77.90,SGD,Shipped
+ORD-10356,2025-02-02,Asia Pacific,Trail Backpack,3,75.90,SGD,Delivered
+ORD-10357,2025-02-02,Latin America,Wool Blanket,2,58.90,USD,Pending
+ORD-10358,2025-02-02,Asia Pacific,Trail Backpack,9,16.90,SGD,Pending
+ORD-10359,2025-02-02,North America,Wool Blanket,8,83.90,USD,Delivered
+ORD-10360,2025-02-02,North America,Desk Organizer,7,92.90,USD,Shipped
+ORD-10361,2025-02-02,Europe,Trail Backpack,5,59.90,EUR,Delivered
+ORD-10362,2025-02-02,Latin America,Wool Blanket,7,20.90,USD,Pending
+ORD-10363,2025-02-02,Latin America,Trail Backpack,9,93.90,USD,Pending
+ORD-10364,2025-02-03,North America,Travel Pouch,3,71.90,USD,Delivered
+ORD-10365,2025-02-03,North America,Wool Blanket,8,45.90,USD,Shipped
+ORD-10366,2025-02-03,North America,Travel Pouch,5,34.90,USD,Delivered
+ORD-10367,2025-02-03,Europe,Insulated Bottle,5,88.90,EUR,Pending
+ORD-10368,2025-02-03,North America,Travel Pouch,8,18.90,USD,Delivered
+ORD-10369,2025-02-03,Asia Pacific,Travel Pouch,8,92.90,SGD,Delivered
+ORD-10370,2025-02-03,North America,Travel Pouch,9,75.90,USD,Delivered
+ORD-10371,2025-02-03,Latin America,Daily Tote,2,56.90,USD,Shipped
+ORD-10372,2025-02-03,North America,Travel Pouch,3,76.90,USD,Pending
+ORD-10373,2025-02-03,Asia Pacific,Insulated Bottle,7,52.90,SGD,Delivered
+ORD-10374,2025-02-03,North America,Wool Blanket,9,33.90,USD,Pending
+ORD-10375,2025-02-04,Asia Pacific,Travel Pouch,6,62.90,SGD,Pending
+ORD-10376,2025-02-04,Asia Pacific,Desk Organizer,1,,SGD,Pending
+ORD-10377,2025-02-04,Asia Pacific,Trail Backpack,5,72.90,SGD,Delivered
+ORD-10378,2025-02-04,North America,Trail Backpack,1,93.90,USD,Shipped
+ORD-10379,2025-02-04,North America,Travel Pouch,2,91.90,USD,Delivered
+ORD-10380,2025-02-04,North America,Wool Blanket,9,25.90,USD,Shipped
+ORD-10381,2025-02-04,Latin America,Desk Organizer,6,19.90,USD,Pending
+ORD-10382,2025-02-04,Europe,Daily Tote,5,75.90,EUR,Delivered
+ORD-10383,2025-02-04,Asia Pacific,Insulated Bottle,5,19.90,SGD,Delivered
+ORD-10384,2025-02-04,Asia Pacific,Insulated Bottle,2,58.90,SGD,Delivered
+ORD-10385,2025-02-04,Europe,Travel Pouch,6,81.90,EUR,Shipped
+ORD-10386,2025-02-05,Latin America,Travel Pouch,8,83.90,USD,Delivered
+ORD-10387,2025-02-05,Europe,Trail Backpack,1,49.90,EUR,Delivered
+ORD-10388,2025-02-05,Latin America,Travel Pouch,7,30.90,USD,Shipped
+ORD-10389,2025-02-05,Latin America,Daily Tote,5,65.90,USD,Delivered
+ORD-10390,2025-02-05,Latin America,Wool Blanket,5,58.90,USD,Delivered
+ORD-10391,2025-02-05,Latin America,Desk Organizer,5,34.90,USD,Shipped
+ORD-10392,2025-02-05,Latin America,Desk Organizer,1,49.90,USD,Pending
+ORD-10393,2025-02-05,Latin America,Wool Blanket,9,29.90,USD,Delivered
+ORD-10394,2025-02-05,Latin America,Insulated Bottle,5,90.90,USD,Shipped
+ORD-10395,2025-02-05,North America,Insulated Bottle,8,93.90,USD,Shipped
+ORD-10396,2025-02-05,Latin America,Trail Backpack,6,61.90,USD,Delivered
+ORD-10397,2025-02-06,Europe,Insulated Bottle,8,53.90,EUR,Pending
+ORD-10398,2025-02-06,Asia Pacific,Insulated Bottle,8,80.90,SGD,Delivered
+ORD-10399,2025-02-06,Latin America,Insulated Bottle,7,65.90,USD,Shipped
+ORD-10400,2025-02-06,Europe,Wool Blanket,1,92.90,EUR,Returned
+ORD-10401,2025-02-06,Asia Pacific,Daily Tote,1,72.90,SGD,Delivered
+ORD-10402,2025-02-06,North America,Trail Backpack,3,57.90,USD,Delivered
+ORD-10403,2025-02-06,Asia Pacific,Desk Organizer,2,44.90,SGD,Delivered
+ORD-10404,2025-02-06,North America,Wool Blanket,8,62.90,USD,Shipped
+ORD-10405,2025-02-06,Latin America,Desk Organizer,6,90.90,USD,Pending
+ORD-10406,2025-02-06,Latin America,Insulated Bottle,4,26.90,USD,Delivered
+ORD-10407,2025-02-06,Asia Pacific,Daily Tote,3,52.90,SGD,Shipped
+ORD-10408,2025-02-07,Latin America,Travel Pouch,3,90.90,USD,Delivered
+ORD-10409,2025-02-07,Europe,Trail Backpack,3,37.90,EUR,Delivered
+ORD-10410,2025-02-07,Asia Pacific,Insulated Bottle,2,80.90,SGD,Shipped
+ORD-10411,2025-02-07,North America,Desk Organizer,3,47.90,USD,Shipped
+ORD-10412,2025-02-07,Latin America,Wool Blanket,8,24.90,USD,Delivered
+ORD-10413,2025-02-07,Latin America,Insulated Bottle,5,82.90,USD,Delivered
+ORD-10414,2025-02-07,Latin America,Desk Organizer,2,39.90,USD,Delivered
+ORD-10415,2025-02-07,Latin America,Insulated Bottle,2,70.90,USD,Shipped
+ORD-10416,2025-02-07,North America,Insulated Bottle,4,75.90,USD,Shipped
+ORD-10417,2025-02-07,Asia Pacific,Wool Blanket,9,63.90,SGD,Delivered
+ORD-10418,2025-02-07,North America,Trail Backpack,6,78.90,USD,Delivered
+ORD-10419,2025-02-08,Latin America,Travel Pouch,2,79.90,USD,Pending
+ORD-10420,2025-02-08,Europe,Insulated Bottle,4,56.90,EUR,Shipped
+ORD-10421,2025-02-08,Latin America,Wool Blanket,7,26.90,USD,Delivered
+ORD-10422,2025-02-08,Asia Pacific,Insulated Bottle,7,91.90,SGD,Shipped
+ORD-10423,2025-02-08,Europe,Daily Tote,3,,EUR,Pending
+ORD-10424,2025-02-08,Latin America,Daily Tote,6,58.90,USD,Pending
+ORD-10425,2025-02-08,Europe,Desk Organizer,3,15.90,EUR,Returned
+ORD-10426,2025-02-08,North America,Daily Tote,5,27.90,USD,Shipped
+ORD-10427,2025-02-08,Asia Pacific,Daily Tote,5,40.90,SGD,Delivered
+ORD-10428,2025-02-08,Europe,Trail Backpack,2,92.90,EUR,Shipped
+ORD-10429,2025-02-08,Asia Pacific,Desk Organizer,3,84.90,SGD,Shipped
+ORD-10430,2025-02-09,Latin America,Wool Blanket,9,46.90,USD,Delivered
+ORD-10431,2025-02-09,Asia Pacific,Wool Blanket,1,47.90,SGD,Delivered
+ORD-10432,2025-02-09,Asia Pacific,Desk Organizer,1,32.90,SGD,Shipped
+ORD-10433,2025-02-09,Europe,Desk Organizer,4,76.90,EUR,Delivered
+ORD-10434,2025-02-09,Asia Pacific,Desk Organizer,7,15.90,SGD,Shipped
+ORD-10435,2025-02-09,Asia Pacific,Insulated Bottle,7,75.90,SGD,Shipped
+ORD-10436,2025-02-09,Europe,Daily Tote,8,72.90,EUR,Shipped
+ORD-10437,2025-02-09,Europe,Wool Blanket,3,88.90,EUR,Shipped
+ORD-10438,2025-02-09,Latin America,Trail Backpack,7,21.90,USD,Pending
+ORD-10439,2025-02-09,Europe,Desk Organizer,9,59.90,EUR,Shipped
+ORD-10440,2025-02-09,Europe,Daily Tote,2,58.90,EUR,Pending
+ORD-10441,2025-02-10,Europe,Daily Tote,5,80.90,EUR,Delivered
+ORD-10442,2025-02-10,Europe,Wool Blanket,5,66.90,EUR,Shipped
+ORD-10443,2025-02-10,Asia Pacific,Insulated Bottle,5,39.90,SGD,Pending
+ORD-10444,2025-02-10,North America,Travel Pouch,2,47.90,USD,Pending
+ORD-10445,2025-02-10,Asia Pacific,Desk Organizer,2,43.90,SGD,Shipped
+ORD-10446,2025-02-10,Latin America,Wool Blanket,9,60.90,USD,Shipped
+ORD-10447,2025-02-10,Asia Pacific,Desk Organizer,1,45.90,SGD,Delivered
+ORD-10448,2025-02-10,North America,Desk Organizer,1,61.90,USD,Pending
+ORD-10449,2025-02-10,Asia Pacific,Desk Organizer,4,32.90,SGD,Delivered
+ORD-10450,2025-02-10,Latin America,Trail Backpack,6,69.90,USD,Delivered
+ORD-10451,2025-02-10,Latin America,Trail Backpack,9,59.90,USD,Delivered
+ORD-10452,2025-02-11,Europe,Insulated Bottle,2,31.90,EUR,Shipped
+ORD-10453,2025-02-11,Asia Pacific,Desk Organizer,9,42.90,SGD,Shipped
+ORD-10454,2025-02-11,North America,Desk Organizer,4,24.90,USD,Delivered
+ORD-10455,2025-02-11,Asia Pacific,Insulated Bottle,4,33.90,SGD,Delivered
+ORD-10456,2025-02-11,North America,Desk Organizer,9,55.90,USD,Delivered
+ORD-10457,2025-02-11,Europe,Daily Tote,6,51.90,EUR,Delivered
+ORD-10458,2025-02-11,Latin America,Wool Blanket,5,80.90,USD,Pending
+ORD-10459,2025-02-11,Europe,Travel Pouch,8,57.90,EUR,Pending
+ORD-10460,2025-02-11,Asia Pacific,Desk Organizer,1,43.90,SGD,Shipped
+ORD-10461,2025-02-11,Latin America,Travel Pouch,3,16.90,USD,Shipped
+ORD-10462,2025-02-11,Latin America,Wool Blanket,2,67.90,USD,Delivered
+ORD-10463,2025-02-12,Europe,Wool Blanket,7,39.90,EUR,Delivered
+ORD-10464,2025-02-12,Asia Pacific,Trail Backpack,1,21.90,SGD,Delivered
+ORD-10465,2025-02-12,Latin America,Travel Pouch,4,36.90,USD,Delivered
+ORD-10466,2025-02-12,Latin America,Wool Blanket,7,58.90,USD,Delivered
+ORD-10467,2025-02-12,Asia Pacific,Insulated Bottle,6,84.90,SGD,Returned
+ORD-10468,2025-02-12,Latin America,Wool Blanket,4,74.90,USD,Delivered
+ORD-10469,2025-02-12,Latin America,Desk Organizer,1,54.90,USD,Returned
+ORD-10470,2025-02-12,North America,Insulated Bottle,4,,USD,Delivered
+ORD-10471,2025-02-12,Asia Pacific,Insulated Bottle,7,50.90,SGD,Delivered
+ORD-10472,2025-02-12,Asia Pacific,Daily Tote,5,32.90,SGD,Delivered
+ORD-10473,2025-02-12,Latin America,Insulated Bottle,7,30.90,USD,Delivered
+ORD-10474,2025-02-13,North America,Travel Pouch,4,81.90,USD,Delivered
+ORD-10475,2025-02-13,Latin America,Travel Pouch,9,53.90,USD,Delivered
+ORD-10476,2025-02-13,North America,Wool Blanket,1,22.90,USD,Delivered
+ORD-10477,2025-02-13,Asia Pacific,Wool Blanket,2,53.90,SGD,Shipped
+ORD-10478,2025-02-13,North America,Daily Tote,8,42.90,USD,Shipped
+ORD-10479,2025-02-13,Asia Pacific,Travel Pouch,6,40.90,SGD,Delivered
+ORD-10480,2025-02-13,Asia Pacific,Wool Blanket,9,89.90,SGD,Delivered
+ORD-10481,2025-02-13,Latin America,Insulated Bottle,6,33.90,USD,Shipped
+ORD-10482,2025-02-13,Latin America,Travel Pouch,9,22.90,USD,Shipped
+ORD-10483,2025-02-13,Europe,Wool Blanket,2,32.90,EUR,Delivered
+ORD-10484,2025-02-13,Latin America,Insulated Bottle,7,61.90,USD,Delivered
+ORD-10485,2025-02-14,Latin America,Insulated Bottle,9,31.90,USD,Shipped
+ORD-10486,2025-02-14,Latin America,Travel Pouch,3,58.90,USD,Delivered
+ORD-10487,2025-02-14,North America,Insulated Bottle,3,60.90,USD,Shipped
+ORD-10488,2025-02-14,Asia Pacific,Insulated Bottle,4,85.90,SGD,Returned
+ORD-10489,2025-02-14,Asia Pacific,Daily Tote,2,38.90,SGD,Delivered
+ORD-10490,2025-02-14,North America,Desk Organizer,3,29.90,USD,Pending
+ORD-10491,2025-02-14,Europe,Travel Pouch,2,47.90,EUR,Delivered
+ORD-10492,2025-02-14,Asia Pacific,Trail Backpack,9,43.90,SGD,Delivered
+ORD-10493,2025-02-14,Asia Pacific,Insulated Bottle,7,91.90,SGD,Delivered
+ORD-10494,2025-02-14,North America,Travel Pouch,9,94.90,USD,Pending
+ORD-10495,2025-02-14,North America,Desk Organizer,6,43.90,USD,Pending
+ORD-10496,2025-02-15,North America,Travel Pouch,4,57.90,USD,Delivered
+ORD-10497,2025-02-15,Europe,Travel Pouch,3,75.90,EUR,Delivered
+ORD-10498,2025-02-15,Europe,Travel Pouch,7,60.90,EUR,Delivered
+ORD-10499,2025-02-15,North America,Daily Tote,8,47.90,USD,Shipped
+ORD-10500,2025-02-15,North America,Wool Blanket,7,90.90,USD,Delivered
+ORD-10501,2025-02-15,Asia Pacific,Daily Tote,4,85.90,SGD,Shipped
+ORD-10502,2025-02-15,Asia Pacific,Daily Tote,9,57.90,SGD,Pending
+ORD-10503,2025-02-15,North America,Insulated Bottle,7,21.90,USD,Pending
+ORD-10504,2025-02-15,Latin America,Trail Backpack,2,66.90,USD,Delivered
+ORD-10505,2025-02-15,Asia Pacific,Desk Organizer,1,17.90,SGD,Delivered
+ORD-10506,2025-02-15,North America,Travel Pouch,2,38.90,USD,Pending
+ORD-10507,2025-02-16,North America,Travel Pouch,5,21.90,USD,Pending
+ORD-10508,2025-02-16,Europe,Daily Tote,9,16.90,EUR,Shipped
+ORD-10509,2025-02-16,Europe,Insulated Bottle,9,44.90,EUR,Delivered
+ORD-10510,2025-02-16,Asia Pacific,Wool Blanket,6,71.90,SGD,Shipped
+ORD-10511,2025-02-16,North America,Daily Tote,2,35.90,USD,Delivered
+ORD-10512,2025-02-16,Latin America,Insulated Bottle,2,72.90,USD,Returned
+ORD-10513,2025-02-16,Asia Pacific,Travel Pouch,2,62.90,SGD,Shipped
+ORD-10514,2025-02-16,Asia Pacific,Daily Tote,6,89.90,SGD,Delivered
+ORD-10515,2025-02-16,North America,Insulated Bottle,6,24.90,USD,Pending
+ORD-10516,2025-02-16,Latin America,Daily Tote,2,40.90,USD,Delivered
+ORD-10517,2025-02-16,Latin America,Travel Pouch,6,,USD,Shipped
+ORD-10518,2025-02-17,Europe,Travel Pouch,6,42.90,EUR,Pending
+ORD-10519,2025-02-17,Latin America,Wool Blanket,4,21.90,USD,Delivered
+ORD-10520,2025-02-17,Europe,Desk Organizer,5,27.90,EUR,Delivered
+ORD-10521,2025-02-17,Europe,Wool Blanket,8,32.90,EUR,Delivered
+ORD-10522,2025-02-17,Asia Pacific,Wool Blanket,6,62.90,SGD,Delivered
+ORD-10523,2025-02-17,Europe,Travel Pouch,8,80.90,EUR,Shipped
+ORD-10524,2025-02-17,Latin America,Trail Backpack,4,68.90,USD,Shipped
+ORD-10525,2025-02-17,Europe,Travel Pouch,2,56.90,EUR,Shipped
+ORD-10526,2025-02-17,North America,Insulated Bottle,2,34.90,USD,Delivered
+ORD-10527,2025-02-17,North America,Wool Blanket,8,53.90,USD,Delivered
+ORD-10528,2025-02-17,Latin America,Trail Backpack,9,24.90,USD,Shipped
+ORD-10529,2025-02-18,North America,Daily Tote,4,58.90,USD,Shipped
+ORD-10530,2025-02-18,North America,Wool Blanket,8,22.90,USD,Delivered
+ORD-10531,2025-02-18,Asia Pacific,Daily Tote,5,90.90,SGD,Delivered
+ORD-10532,2025-02-18,Europe,Trail Backpack,5,52.90,EUR,Shipped
+ORD-10533,2025-02-18,Latin America,Daily Tote,5,57.90,USD,Shipped
+ORD-10534,2025-02-18,Latin America,Trail Backpack,4,76.90,USD,Pending
+ORD-10535,2025-02-18,North America,Insulated Bottle,2,62.90,USD,Returned
+ORD-10536,2025-02-18,North America,Travel Pouch,2,62.90,USD,Shipped
+ORD-10537,2025-02-18,Asia Pacific,Insulated Bottle,2,58.90,SGD,Shipped
+ORD-10538,2025-02-18,North America,Wool Blanket,1,51.90,USD,Delivered
+ORD-10539,2025-02-18,Latin America,Insulated Bottle,4,21.90,USD,Delivered
+ORD-10540,2025-02-19,North America,Wool Blanket,3,75.90,USD,Delivered
+ORD-10541,2025-02-19,Asia Pacific,Insulated Bottle,9,25.90,SGD,Delivered
+ORD-10542,2025-02-19,Europe,Desk Organizer,5,90.90,EUR,Delivered
+ORD-10543,2025-02-19,Asia Pacific,Wool Blanket,5,63.90,SGD,Delivered
+ORD-10544,2025-02-19,Asia Pacific,Travel Pouch,1,85.90,SGD,Shipped
+ORD-10545,2025-02-19,Latin America,Travel Pouch,9,66.90,USD,Delivered
+ORD-10546,2025-02-19,North America,Desk Organizer,8,45.90,USD,Pending
+ORD-10547,2025-02-19,Europe,Desk Organizer,2,42.90,EUR,Pending
+ORD-10548,2025-02-19,Asia Pacific,Insulated Bottle,9,65.90,SGD,Returned
+ORD-10549,2025-02-19,Asia Pacific,Daily Tote,1,43.90,SGD,Delivered
+ORD-10550,2025-02-19,Latin America,Insulated Bottle,9,27.90,USD,Delivered
+ORD-10551,2025-02-20,Asia Pacific,Trail Backpack,1,55.90,SGD,Pending
+ORD-10552,2025-02-20,Asia Pacific,Travel Pouch,3,20.90,SGD,Delivered
+ORD-10553,2025-02-20,Latin America,Trail Backpack,7,23.90,USD,Shipped
+ORD-10554,2025-02-20,Asia Pacific,Trail Backpack,3,88.90,SGD,Delivered
+ORD-10555,2025-02-20,North America,Wool Blanket,8,24.90,USD,Delivered
+ORD-10556,2025-02-20,Latin America,Travel Pouch,9,93.90,USD,Pending
+ORD-10557,2025-02-20,North America,Insulated Bottle,7,33.90,USD,Shipped
+ORD-10558,2025-02-20,Latin America,Insulated Bottle,4,83.90,USD,Delivered
+ORD-10559,2025-02-20,North America,Travel Pouch,4,93.90,USD,Returned
+ORD-10560,2025-02-20,Asia Pacific,Desk Organizer,1,48.90,SGD,Shipped
+ORD-10561,2025-02-20,North America,Daily Tote,5,19.90,USD,Shipped
+ORD-10562,2025-02-21,Asia Pacific,Daily Tote,4,89.90,SGD,Shipped
+ORD-10563,2025-02-21,Latin America,Travel Pouch,7,49.90,USD,Delivered
+ORD-10564,2025-02-21,Asia Pacific,Insulated Bottle,4,,SGD,Delivered
+ORD-10565,2025-02-21,Europe,Wool Blanket,2,88.90,EUR,Delivered
+ORD-10566,2025-02-21,Latin America,Desk Organizer,4,24.90,USD,Shipped
+ORD-10567,2025-02-21,Asia Pacific,Trail Backpack,3,76.90,SGD,Pending
+ORD-10568,2025-02-21,North America,Wool Blanket,3,50.90,USD,Pending
+ORD-10569,2025-02-21,Latin America,Trail Backpack,6,30.90,USD,Shipped
+ORD-10570,2025-02-21,Asia Pacific,Insulated Bottle,6,15.90,SGD,Shipped
+ORD-10571,2025-02-21,Asia Pacific,Desk Organizer,4,16.90,SGD,Pending
+ORD-10572,2025-02-21,Latin America,Travel Pouch,6,76.90,USD,Delivered
+ORD-10573,2025-02-22,Asia Pacific,Travel Pouch,1,63.90,SGD,Pending
+ORD-10574,2025-02-22,North America,Daily Tote,4,65.90,USD,Delivered
+ORD-10575,2025-02-22,Latin America,Desk Organizer,1,82.90,USD,Shipped
+ORD-10576,2025-02-22,Asia Pacific,Wool Blanket,3,27.90,SGD,Shipped
+ORD-10577,2025-02-22,Latin America,Wool Blanket,7,27.90,USD,Shipped
+ORD-10578,2025-02-22,North America,Insulated Bottle,3,79.90,USD,Shipped
+ORD-10579,2025-02-22,Europe,Desk Organizer,7,18.90,EUR,Delivered
+ORD-10580,2025-02-22,Asia Pacific,Desk Organizer,3,30.90,SGD,Delivered
+ORD-10581,2025-02-22,North America,Insulated Bottle,5,30.90,USD,Delivered
+ORD-10582,2025-02-22,North America,Insulated Bottle,1,57.90,USD,Shipped
+ORD-10583,2025-02-22,North America,Travel Pouch,4,56.90,USD,Delivered
+ORD-10584,2025-02-23,Asia Pacific,Trail Backpack,7,86.90,SGD,Pending
+ORD-10585,2025-02-23,Latin America,Daily Tote,6,22.90,USD,Delivered
+ORD-10586,2025-02-23,North America,Daily Tote,6,54.90,USD,Pending
+ORD-10587,2025-02-23,Asia Pacific,Desk Organizer,2,61.90,SGD,Returned
+ORD-10588,2025-02-23,Latin America,Insulated Bottle,2,61.90,USD,Delivered
+ORD-10589,2025-02-23,Europe,Insulated Bottle,8,23.90,EUR,Delivered
+ORD-10590,2025-02-23,Asia Pacific,Travel Pouch,2,72.90,SGD,Delivered
+ORD-10591,2025-02-23,Latin America,Travel Pouch,1,65.90,USD,Delivered
+ORD-10592,2025-02-23,North America,Travel Pouch,8,75.90,USD,Delivered
+ORD-10593,2025-02-23,Asia Pacific,Insulated Bottle,5,53.90,SGD,Delivered
+ORD-10594,2025-02-23,North America,Daily Tote,1,53.90,USD,Delivered
+ORD-10595,2025-02-24,Latin America,Insulated Bottle,9,57.90,USD,Delivered
+ORD-10596,2025-02-24,Latin America,Trail Backpack,7,49.90,USD,Shipped
+ORD-10597,2025-02-24,Europe,Daily Tote,7,82.90,EUR,Pending
+ORD-10598,2025-02-24,Latin America,Travel Pouch,3,34.90,USD,Shipped
+ORD-10599,2025-02-24,Europe,Travel Pouch,5,87.90,EUR,Shipped
+ORD-10600,2025-02-24,Latin America,Insulated Bottle,4,16.90,USD,Delivered
+ORD-10601,2025-02-24,Latin America,Travel Pouch,8,88.90,USD,Delivered
+ORD-10602,2025-02-24,Asia Pacific,Wool Blanket,4,44.90,SGD,Delivered
+ORD-10603,2025-02-24,Latin America,Insulated Bottle,3,36.90,USD,Delivered
+ORD-10604,2025-02-24,Asia Pacific,Daily Tote,7,80.90,SGD,Pending
+ORD-10605,2025-02-24,Latin America,Daily Tote,5,87.90,USD,Pending
+ORD-10606,2025-02-25,Asia Pacific,Desk Organizer,5,86.90,SGD,Delivered
+ORD-10607,2025-02-25,Latin America,Wool Blanket,8,17.90,USD,Delivered
+ORD-10608,2025-02-25,Asia Pacific,Travel Pouch,4,60.90,SGD,Shipped
+ORD-10609,2025-02-25,Latin America,Daily Tote,4,20.90,USD,Delivered
+ORD-10610,2025-02-25,Latin America,Desk Organizer,3,31.90,USD,Delivered
+ORD-10611,2025-02-25,Europe,Travel Pouch,8,,EUR,Shipped
+ORD-10612,2025-02-25,Europe,Travel Pouch,6,78.90,EUR,Shipped
+ORD-10613,2025-02-25,Latin America,Travel Pouch,9,73.90,USD,Pending
+ORD-10614,2025-02-25,Asia Pacific,Travel Pouch,2,25.90,SGD,Shipped
+ORD-10615,2025-02-25,North America,Wool Blanket,7,32.90,USD,Delivered
+ORD-10616,2025-02-25,North America,Daily Tote,1,79.90,USD,Shipped
+ORD-10617,2025-02-26,North America,Insulated Bottle,9,53.90,USD,Delivered
+ORD-10618,2025-02-26,Europe,Desk Organizer,5,90.90,EUR,Delivered
+ORD-10619,2025-02-26,Asia Pacific,Insulated Bottle,2,60.90,SGD,Delivered
+ORD-10620,2025-02-26,Asia Pacific,Trail Backpack,2,41.90,SGD,Shipped
+ORD-10621,2025-02-26,Europe,Trail Backpack,5,71.90,EUR,Shipped
+ORD-10622,2025-02-26,Europe,Insulated Bottle,2,26.90,EUR,Shipped
+ORD-10623,2025-02-26,Europe,Travel Pouch,4,70.90,EUR,Shipped
+ORD-10624,2025-02-26,Europe,Desk Organizer,2,46.90,EUR,Pending
+ORD-10625,2025-02-26,North America,Desk Organizer,1,41.90,USD,Shipped
+ORD-10626,2025-02-26,Latin America,Trail Backpack,7,68.90,USD,Delivered
+ORD-10627,2025-02-26,North America,Wool Blanket,5,83.90,USD,Delivered
+ORD-10628,2025-02-27,Asia Pacific,Travel Pouch,1,92.90,SGD,Shipped
+ORD-10629,2025-02-27,Asia Pacific,Travel Pouch,4,67.90,SGD,Pending
+ORD-10630,2025-02-27,Europe,Travel Pouch,4,73.90,EUR,Shipped
+ORD-10631,2025-02-27,Europe,Trail Backpack,8,15.90,EUR,Shipped
+ORD-10632,2025-02-27,Europe,Daily Tote,4,47.90,EUR,Shipped
+ORD-10633,2025-02-27,Europe,Insulated Bottle,9,35.90,EUR,Pending
+ORD-10634,2025-02-27,Europe,Insulated Bottle,1,89.90,EUR,Delivered
+ORD-10635,2025-02-27,Asia Pacific,Desk Organizer,5,37.90,SGD,Delivered
+ORD-10636,2025-02-27,North America,Daily Tote,4,69.90,USD,Delivered
+ORD-10637,2025-02-27,Asia Pacific,Wool Blanket,2,82.90,SGD,Delivered
+ORD-10638,2025-02-27,Asia Pacific,Travel Pouch,1,55.90,SGD,Delivered
+ORD-10639,2025-02-28,Asia Pacific,Trail Backpack,2,53.90,SGD,Shipped
+ORD-10640,2025-02-28,North America,Insulated Bottle,8,24.90,USD,Delivered
+ORD-10641,2025-02-28,Latin America,Insulated Bottle,4,54.90,USD,Shipped
+ORD-10642,2025-02-28,Latin America,Desk Organizer,6,91.90,USD,Pending
+ORD-10643,2025-02-28,Asia Pacific,Travel Pouch,6,48.90,SGD,Shipped
+ORD-10644,2025-02-28,Asia Pacific,Desk Organizer,3,20.90,SGD,Shipped
+ORD-10645,2025-02-28,Europe,Daily Tote,4,62.90,EUR,Pending
+ORD-10646,2025-02-28,Asia Pacific,Trail Backpack,9,36.90,SGD,Shipped
+ORD-10647,2025-02-28,Asia Pacific,Insulated Bottle,8,44.90,SGD,Delivered
+ORD-10648,2025-02-28,Asia Pacific,Insulated Bottle,1,20.90,SGD,Shipped
+ORD-10649,2025-02-28,Europe,Insulated Bottle,7,87.90,EUR,Delivered
+ORD-10650,2025-03-01,Asia Pacific,Insulated Bottle,8,80.90,SGD,Shipped
+ORD-10651,2025-03-01,Asia Pacific,Desk Organizer,9,25.90,SGD,Delivered
+ORD-10652,2025-03-01,North America,Desk Organizer,9,65.90,USD,Delivered
+ORD-10653,2025-03-01,North America,Desk Organizer,1,63.90,USD,Shipped
+ORD-10654,2025-03-01,Europe,Daily Tote,3,20.90,EUR,Shipped
+ORD-10655,2025-03-01,Latin America,Travel Pouch,1,93.90,USD,Pending
+ORD-10656,2025-03-01,Asia Pacific,Trail Backpack,2,69.90,SGD,Delivered
+ORD-10657,2025-03-01,Europe,Desk Organizer,9,40.90,EUR,Shipped
+ORD-10658,2025-03-01,Asia Pacific,Trail Backpack,1,,SGD,Delivered
+ORD-10659,2025-03-01,Asia Pacific,Trail Backpack,5,91.90,SGD,Delivered
+ORD-10660,2025-03-01,North America,Insulated Bottle,1,61.90,USD,Delivered
+ORD-10661,2025-03-02,Asia Pacific,Wool Blanket,3,30.90,SGD,Pending
+ORD-10662,2025-03-02,Asia Pacific,Trail Backpack,2,35.90,SGD,Shipped
+ORD-10663,2025-03-02,Asia Pacific,Desk Organizer,3,34.90,SGD,Delivered
+ORD-10664,2025-03-02,North America,Desk Organizer,4,79.90,USD,Delivered
+ORD-10665,2025-03-02,Latin America,Trail Backpack,8,61.90,USD,Delivered
+ORD-10666,2025-03-02,Europe,Travel Pouch,5,81.90,EUR,Delivered
+ORD-10667,2025-03-02,North America,Desk Organizer,6,57.90,USD,Shipped
+ORD-10668,2025-03-02,Europe,Desk Organizer,8,15.90,EUR,Shipped
+ORD-10669,2025-03-02,Asia Pacific,Wool Blanket,5,82.90,SGD,Delivered
+ORD-10670,2025-03-02,Europe,Insulated Bottle,7,50.90,EUR,Shipped
+ORD-10671,2025-03-02,Europe,Insulated Bottle,9,92.90,EUR,Delivered
+ORD-10672,2025-03-03,North America,Trail Backpack,4,91.90,USD,Delivered
+ORD-10673,2025-03-03,Latin America,Insulated Bottle,5,37.90,USD,Pending
+ORD-10674,2025-03-03,Europe,Insulated Bottle,6,45.90,EUR,Delivered
+ORD-10675,2025-03-03,North America,Desk Organizer,4,44.90,USD,Returned
+ORD-10676,2025-03-03,Latin America,Insulated Bottle,7,53.90,USD,Shipped
+ORD-10677,2025-03-03,Latin America,Trail Backpack,1,82.90,USD,Delivered
+ORD-10678,2025-03-03,North America,Wool Blanket,2,84.90,USD,Delivered
+ORD-10679,2025-03-03,North America,Trail Backpack,2,88.90,USD,Pending
+ORD-10680,2025-03-03,Asia Pacific,Daily Tote,7,27.90,SGD,Shipped
+ORD-10681,2025-03-03,Asia Pacific,Daily Tote,4,85.90,SGD,Delivered
+ORD-10682,2025-03-03,Europe,Daily Tote,7,44.90,EUR,Pending
+ORD-10683,2025-03-04,Europe,Wool Blanket,7,44.90,EUR,Shipped
+ORD-10684,2025-03-04,Asia Pacific,Trail Backpack,7,75.90,SGD,Shipped
+ORD-10685,2025-03-04,Europe,Wool Blanket,5,45.90,EUR,Shipped
+ORD-10686,2025-03-04,North America,Daily Tote,5,90.90,USD,Shipped
+ORD-10687,2025-03-04,North America,Daily Tote,3,37.90,USD,Shipped
+ORD-10688,2025-03-04,Asia Pacific,Trail Backpack,3,71.90,SGD,Returned
+ORD-10689,2025-03-04,North America,Desk Organizer,7,32.90,USD,Shipped
+ORD-10690,2025-03-04,North America,Trail Backpack,5,75.90,USD,Delivered
+ORD-10691,2025-03-04,Latin America,Trail Backpack,2,40.90,USD,Delivered
+ORD-10692,2025-03-04,Latin America,Wool Blanket,4,82.90,USD,Shipped
+ORD-10693,2025-03-04,Europe,Travel Pouch,8,15.90,EUR,Shipped
+ORD-10694,2025-03-05,Latin America,Daily Tote,7,65.90,USD,Shipped
+ORD-10695,2025-03-05,Europe,Wool Blanket,9,42.90,EUR,Delivered
+ORD-10696,2025-03-05,Latin America,Trail Backpack,8,30.90,USD,Delivered
+ORD-10697,2025-03-05,Europe,Daily Tote,2,72.90,EUR,Delivered
+ORD-10698,2025-03-05,North America,Desk Organizer,7,73.90,USD,Pending
+ORD-10699,2025-03-05,Asia Pacific,Trail Backpack,6,57.90,SGD,Delivered
+ORD-10700,2025-03-05,North America,Travel Pouch,5,80.90,USD,Shipped
+ORD-10701,2025-03-05,Europe,Wool Blanket,7,54.90,EUR,Shipped
+ORD-10702,2025-03-05,Europe,Daily Tote,7,15.90,EUR,Shipped
+ORD-10703,2025-03-05,North America,Daily Tote,7,84.90,USD,Delivered
+ORD-10704,2025-03-05,Latin America,Desk Organizer,6,92.90,USD,Shipped
+ORD-10705,2025-03-06,Europe,Trail Backpack,9,,EUR,Pending
+ORD-10706,2025-03-06,North America,Travel Pouch,8,82.90,USD,Delivered
+ORD-10707,2025-03-06,Europe,Desk Organizer,1,50.90,EUR,Delivered
+ORD-10708,2025-03-06,Latin America,Desk Organizer,6,92.90,USD,Delivered
+ORD-10709,2025-03-06,North America,Insulated Bottle,5,57.90,USD,Shipped
+ORD-10710,2025-03-06,Latin America,Insulated Bottle,4,29.90,USD,Shipped
+ORD-10711,2025-03-06,Asia Pacific,Desk Organizer,7,61.90,SGD,Delivered
+ORD-10712,2025-03-06,Asia Pacific,Insulated Bottle,1,66.90,SGD,Shipped
+ORD-10713,2025-03-06,Latin America,Wool Blanket,5,65.90,USD,Shipped
+ORD-10714,2025-03-06,North America,Travel Pouch,2,89.90,USD,Shipped
+ORD-10715,2025-03-06,Asia Pacific,Insulated Bottle,7,42.90,SGD,Delivered
+ORD-10716,2025-03-07,Latin America,Insulated Bottle,8,87.90,USD,Delivered
+ORD-10717,2025-03-07,Asia Pacific,Trail Backpack,9,30.90,SGD,Delivered
+ORD-10718,2025-03-07,Europe,Insulated Bottle,2,17.90,EUR,Delivered
+ORD-10719,2025-03-07,Latin America,Travel Pouch,2,75.90,USD,Delivered
+ORD-10720,2025-03-07,Asia Pacific,Desk Organizer,8,34.90,SGD,Delivered
+ORD-10721,2025-03-07,Europe,Insulated Bottle,8,89.90,EUR,Pending
+ORD-10722,2025-03-07,Europe,Daily Tote,6,82.90,EUR,Pending
+ORD-10723,2025-03-07,North America,Desk Organizer,7,80.90,USD,Shipped
+ORD-10724,2025-03-07,Asia Pacific,Wool Blanket,2,92.90,SGD,Delivered
+ORD-10725,2025-03-07,Europe,Trail Backpack,7,29.90,EUR,Delivered
+ORD-10726,2025-03-07,Europe,Insulated Bottle,7,82.90,EUR,Pending
+ORD-10727,2025-03-08,North America,Desk Organizer,9,38.90,USD,Delivered
+ORD-10728,2025-03-08,Europe,Trail Backpack,8,86.90,EUR,Pending
+ORD-10729,2025-03-08,Asia Pacific,Insulated Bottle,9,59.90,SGD,Delivered
+ORD-10730,2025-03-08,Europe,Trail Backpack,2,26.90,EUR,Pending
+ORD-10731,2025-03-08,North America,Wool Blanket,3,76.90,USD,Shipped
+ORD-10732,2025-03-08,Latin America,Travel Pouch,5,62.90,USD,Shipped
+ORD-10733,2025-03-08,Asia Pacific,Wool Blanket,2,59.90,SGD,Shipped
+ORD-10734,2025-03-08,Asia Pacific,Travel Pouch,9,31.90,SGD,Returned
+ORD-10735,2025-03-08,Latin America,Travel Pouch,5,90.90,USD,Delivered
+ORD-10736,2025-03-08,Asia Pacific,Desk Organizer,1,75.90,SGD,Delivered
+ORD-10737,2025-03-08,Asia Pacific,Travel Pouch,3,43.90,SGD,Pending
+ORD-10738,2025-03-09,Europe,Insulated Bottle,7,81.90,EUR,Delivered
+ORD-10739,2025-03-09,Europe,Trail Backpack,9,36.90,EUR,Delivered
+ORD-10740,2025-03-09,Asia Pacific,Wool Blanket,6,36.90,SGD,Delivered
+ORD-10741,2025-03-09,North America,Daily Tote,3,57.90,USD,Delivered
+ORD-10742,2025-03-09,North America,Trail Backpack,6,21.90,USD,Delivered
+ORD-10743,2025-03-09,North America,Trail Backpack,5,30.90,USD,Delivered
+ORD-10744,2025-03-09,Latin America,Insulated Bottle,2,53.90,USD,Shipped
+ORD-10745,2025-03-09,Europe,Desk Organizer,6,83.90,EUR,Delivered
+ORD-10746,2025-03-09,Europe,Insulated Bottle,1,25.90,EUR,Delivered
+ORD-10747,2025-03-09,North America,Insulated Bottle,8,66.90,USD,Pending
+ORD-10748,2025-03-09,Asia Pacific,Desk Organizer,5,65.90,SGD,Delivered
+ORD-10749,2025-03-10,Asia Pacific,Daily Tote,7,79.90,SGD,Delivered
+ORD-10750,2025-03-10,Asia Pacific,Daily Tote,5,73.90,SGD,Delivered
+ORD-10751,2025-03-10,Latin America,Desk Organizer,8,67.90,USD,Delivered
+ORD-10752,2025-03-10,North America,Desk Organizer,1,,USD,Shipped
+ORD-10753,2025-03-10,Latin America,Travel Pouch,8,31.90,USD,Delivered
+ORD-10754,2025-03-10,Latin America,Insulated Bottle,8,59.90,USD,Delivered
+ORD-10755,2025-03-10,Asia Pacific,Wool Blanket,3,92.90,SGD,Shipped
+ORD-10756,2025-03-10,Latin America,Trail Backpack,5,23.90,USD,Delivered
+ORD-10757,2025-03-10,Asia Pacific,Insulated Bottle,8,84.90,SGD,Delivered
+ORD-10758,2025-03-10,Latin America,Travel Pouch,5,37.90,USD,Delivered
+ORD-10759,2025-03-10,Europe,Desk Organizer,7,82.90,EUR,Delivered
+ORD-10760,2025-03-11,Latin America,Trail Backpack,8,32.90,USD,Shipped
+ORD-10761,2025-03-11,Latin America,Insulated Bottle,4,87.90,USD,Delivered
+ORD-10762,2025-03-11,Latin America,Desk Organizer,9,82.90,USD,Pending
+ORD-10763,2025-03-11,Asia Pacific,Insulated Bottle,4,85.90,SGD,Delivered
+ORD-10764,2025-03-11,Asia Pacific,Trail Backpack,4,61.90,SGD,Delivered
+ORD-10765,2025-03-11,Latin America,Desk Organizer,3,53.90,USD,Returned
+ORD-10766,2025-03-11,North America,Wool Blanket,6,50.90,USD,Delivered
+ORD-10767,2025-03-11,Europe,Travel Pouch,4,22.90,EUR,Delivered
+ORD-10768,2025-03-11,Asia Pacific,Daily Tote,9,37.90,SGD,Pending
+ORD-10769,2025-03-11,Europe,Daily Tote,1,37.90,EUR,Delivered
+ORD-10770,2025-03-11,Europe,Travel Pouch,3,68.90,EUR,Delivered
+ORD-10771,2025-03-12,Latin America,Wool Blanket,2,83.90,USD,Shipped
+ORD-10772,2025-03-12,Europe,Daily Tote,9,92.90,EUR,Shipped
+ORD-10773,2025-03-12,Europe,Trail Backpack,3,75.90,EUR,Pending
+ORD-10774,2025-03-12,Europe,Desk Organizer,5,64.90,EUR,Delivered
+ORD-10775,2025-03-12,Asia Pacific,Insulated Bottle,7,85.90,SGD,Delivered
+ORD-10776,2025-03-12,Latin America,Trail Backpack,2,49.90,USD,Delivered
+ORD-10777,2025-03-12,Asia Pacific,Trail Backpack,7,82.90,SGD,Shipped
+ORD-10778,2025-03-12,Europe,Desk Organizer,1,37.90,EUR,Pending
+ORD-10779,2025-03-12,Asia Pacific,Wool Blanket,6,50.90,SGD,Shipped
+ORD-10780,2025-03-12,North America,Travel Pouch,3,65.90,USD,Shipped
+ORD-10781,2025-03-12,North America,Travel Pouch,1,89.90,USD,Delivered
+ORD-10782,2025-03-13,Latin America,Daily Tote,7,47.90,USD,Delivered
+ORD-10783,2025-03-13,Europe,Travel Pouch,7,65.90,EUR,Pending
+ORD-10784,2025-03-13,North America,Daily Tote,3,33.90,USD,Delivered
+ORD-10785,2025-03-13,North America,Wool Blanket,5,60.90,USD,Delivered
+ORD-10786,2025-03-13,North America,Travel Pouch,2,52.90,USD,Shipped
+ORD-10787,2025-03-13,North America,Insulated Bottle,5,72.90,USD,Shipped
+ORD-10788,2025-03-13,Latin America,Desk Organizer,5,61.90,USD,Returned
+ORD-10789,2025-03-13,Latin America,Daily Tote,7,94.90,USD,Pending
+ORD-10790,2025-03-13,North America,Insulated Bottle,3,36.90,USD,Pending
+ORD-10791,2025-03-13,North America,Wool Blanket,9,18.90,USD,Shipped
+ORD-10792,2025-03-13,Europe,Travel Pouch,4,35.90,EUR,Shipped
+ORD-10793,2025-03-14,Latin America,Daily Tote,9,85.90,USD,Delivered
+ORD-10794,2025-03-14,Latin America,Wool Blanket,2,26.90,USD,Delivered
+ORD-10795,2025-03-14,Latin America,Trail Backpack,5,39.90,USD,Delivered
+ORD-10796,2025-03-14,Asia Pacific,Wool Blanket,6,66.90,SGD,Delivered
+ORD-10797,2025-03-14,North America,Daily Tote,6,76.90,USD,Delivered
+ORD-10798,2025-03-14,Asia Pacific,Trail Backpack,7,93.90,SGD,Shipped
+ORD-10799,2025-03-14,North America,Daily Tote,3,,USD,Delivered
+ORD-10800,2025-03-14,Europe,Desk Organizer,3,72.90,EUR,Delivered
+ORD-10801,2025-03-14,North America,Insulated Bottle,9,78.90,USD,Shipped
+ORD-10802,2025-03-14,North America,Trail Backpack,3,57.90,USD,Pending
+ORD-10803,2025-03-14,Latin America,Trail Backpack,3,63.90,USD,Shipped
+ORD-10804,2025-03-15,Europe,Travel Pouch,2,56.90,EUR,Delivered
+ORD-10805,2025-03-15,Europe,Daily Tote,5,63.90,EUR,Shipped
+ORD-10806,2025-03-15,Asia Pacific,Travel Pouch,1,71.90,SGD,Pending
+ORD-10807,2025-03-15,Asia Pacific,Daily Tote,8,55.90,SGD,Delivered
+ORD-10808,2025-03-15,Asia Pacific,Travel Pouch,9,28.90,SGD,Shipped
+ORD-10809,2025-03-15,Asia Pacific,Trail Backpack,6,91.90,SGD,Delivered
+ORD-10810,2025-03-15,Europe,Travel Pouch,8,85.90,EUR,Pending
+ORD-10811,2025-03-15,Asia Pacific,Trail Backpack,7,71.90,SGD,Shipped
+ORD-10812,2025-03-15,North America,Travel Pouch,2,27.90,USD,Shipped
+ORD-10813,2025-03-15,Latin America,Wool Blanket,8,73.90,USD,Pending
+ORD-10814,2025-03-15,Latin America,Wool Blanket,4,65.90,USD,Shipped
+ORD-10815,2025-03-16,Asia Pacific,Desk Organizer,9,94.90,SGD,Returned
+ORD-10816,2025-03-16,Latin America,Travel Pouch,5,58.90,USD,Delivered
+ORD-10817,2025-03-16,Asia Pacific,Trail Backpack,3,19.90,SGD,Pending
+ORD-10818,2025-03-16,Latin America,Trail Backpack,7,48.90,USD,Shipped
+ORD-10819,2025-03-16,North America,Insulated Bottle,1,79.90,USD,Delivered
+ORD-10820,2025-03-16,Asia Pacific,Insulated Bottle,9,23.90,SGD,Delivered
+ORD-10821,2025-03-16,Asia Pacific,Desk Organizer,7,72.90,SGD,Delivered
+ORD-10822,2025-03-16,North America,Trail Backpack,6,45.90,USD,Delivered
+ORD-10823,2025-03-16,North America,Wool Blanket,5,89.90,USD,Delivered
+ORD-10824,2025-03-16,Europe,Wool Blanket,8,73.90,EUR,Shipped
+ORD-10825,2025-03-16,Asia Pacific,Desk Organizer,4,42.90,SGD,Shipped
+ORD-10826,2025-03-17,Asia Pacific,Desk Organizer,3,25.90,SGD,Shipped
+ORD-10827,2025-03-17,Asia Pacific,Travel Pouch,8,44.90,SGD,Shipped
+ORD-10828,2025-03-17,Europe,Insulated Bottle,7,20.90,EUR,Delivered
+ORD-10829,2025-03-17,Asia Pacific,Desk Organizer,2,35.90,SGD,Delivered
+ORD-10830,2025-03-17,Europe,Wool Blanket,7,33.90,EUR,Shipped
+ORD-10831,2025-03-17,Asia Pacific,Insulated Bottle,3,38.90,SGD,Shipped
+ORD-10832,2025-03-17,Asia Pacific,Travel Pouch,1,43.90,SGD,Delivered
+ORD-10833,2025-03-17,Latin America,Wool Blanket,3,16.90,USD,Shipped
+ORD-10834,2025-03-17,Europe,Insulated Bottle,2,64.90,EUR,Delivered
+ORD-10835,2025-03-17,North America,Daily Tote,6,20.90,USD,Shipped
+ORD-10836,2025-03-17,North America,Insulated Bottle,6,15.90,USD,Pending
+ORD-10837,2025-03-18,North America,Travel Pouch,1,93.90,USD,Delivered
+ORD-10838,2025-03-18,Europe,Wool Blanket,6,21.90,EUR,Pending
+ORD-10839,2025-03-18,Europe,Insulated Bottle,8,58.90,EUR,Delivered
+ORD-10840,2025-03-18,Europe,Trail Backpack,5,55.90,EUR,Delivered
+ORD-10841,2025-03-18,Latin America,Daily Tote,3,64.90,USD,Pending
+ORD-10842,2025-03-18,Asia Pacific,Travel Pouch,3,17.90,SGD,Pending
+ORD-10843,2025-03-18,North America,Wool Blanket,9,22.90,USD,Shipped
+ORD-10844,2025-03-18,Europe,Wool Blanket,1,19.90,EUR,Delivered
+ORD-10845,2025-03-18,Latin America,Travel Pouch,9,66.90,USD,Delivered
+ORD-10846,2025-03-18,North America,Wool Blanket,7,,USD,Delivered
+ORD-10847,2025-03-18,Asia Pacific,Trail Backpack,2,53.90,SGD,Delivered
+ORD-10848,2025-03-19,Asia Pacific,Trail Backpack,4,43.90,SGD,Delivered
+ORD-10849,2025-03-19,Latin America,Travel Pouch,5,80.90,USD,Delivered
+ORD-10850,2025-03-19,Asia Pacific,Wool Blanket,3,52.90,SGD,Delivered
+ORD-10851,2025-03-19,Latin America,Travel Pouch,9,55.90,USD,Delivered
+ORD-10852,2025-03-19,Asia Pacific,Trail Backpack,7,24.90,SGD,Shipped
+ORD-10853,2025-03-19,Latin America,Travel Pouch,8,65.90,USD,Shipped
+ORD-10854,2025-03-19,North America,Desk Organizer,5,33.90,USD,Delivered
+ORD-10855,2025-03-19,Latin America,Travel Pouch,8,77.90,USD,Delivered
+ORD-10856,2025-03-19,Latin America,Wool Blanket,3,83.90,USD,Delivered
+ORD-10857,2025-03-19,Asia Pacific,Wool Blanket,3,44.90,SGD,Shipped
+ORD-10858,2025-03-19,Asia Pacific,Daily Tote,7,29.90,SGD,Shipped
+ORD-10859,2025-03-20,North America,Desk Organizer,8,93.90,USD,Shipped
+ORD-10860,2025-03-20,Asia Pacific,Trail Backpack,7,58.90,SGD,Shipped
+ORD-10861,2025-03-20,Europe,Daily Tote,8,73.90,EUR,Shipped
+ORD-10862,2025-03-20,Asia Pacific,Trail Backpack,6,86.90,SGD,Shipped
+ORD-10863,2025-03-20,Europe,Travel Pouch,4,55.90,EUR,Delivered
+ORD-10864,2025-03-20,Europe,Desk Organizer,4,37.90,EUR,Delivered
+ORD-10865,2025-03-20,North America,Travel Pouch,7,57.90,USD,Shipped
+ORD-10866,2025-03-20,North America,Trail Backpack,2,82.90,USD,Delivered
+ORD-10867,2025-03-20,Europe,Wool Blanket,5,82.90,EUR,Delivered
+ORD-10868,2025-03-20,Asia Pacific,Trail Backpack,1,29.90,SGD,Shipped
+ORD-10869,2025-03-20,Asia Pacific,Wool Blanket,5,22.90,SGD,Delivered
+ORD-10870,2025-03-21,Europe,Insulated Bottle,9,61.90,EUR,Delivered
+ORD-10871,2025-03-21,Europe,Daily Tote,1,75.90,EUR,Pending
+ORD-10872,2025-03-21,Europe,Daily Tote,8,43.90,EUR,Delivered
+ORD-10873,2025-03-21,Asia Pacific,Desk Organizer,7,59.90,SGD,Delivered
+ORD-10874,2025-03-21,Europe,Insulated Bottle,5,46.90,EUR,Delivered
+ORD-10875,2025-03-21,Asia Pacific,Wool Blanket,2,18.90,SGD,Shipped
+ORD-10876,2025-03-21,Europe,Travel Pouch,9,49.90,EUR,Delivered
+ORD-10877,2025-03-21,Asia Pacific,Daily Tote,3,23.90,SGD,Delivered
+ORD-10878,2025-03-21,North America,Desk Organizer,1,51.90,USD,Pending
+ORD-10879,2025-03-21,North America,Trail Backpack,8,85.90,USD,Delivered
+ORD-10880,2025-03-21,Asia Pacific,Desk Organizer,8,46.90,SGD,Shipped
+ORD-10881,2025-03-22,Asia Pacific,Desk Organizer,1,71.90,SGD,Pending
+ORD-10882,2025-03-22,Latin America,Insulated Bottle,7,85.90,USD,Shipped
+ORD-10883,2025-03-22,Europe,Insulated Bottle,7,66.90,EUR,Shipped
+ORD-10884,2025-03-22,North America,Insulated Bottle,2,57.90,USD,Delivered
+ORD-10885,2025-03-22,Europe,Daily Tote,8,93.90,EUR,Delivered
+ORD-10886,2025-03-22,Latin America,Insulated Bottle,3,71.90,USD,Delivered
+ORD-10887,2025-03-22,Asia Pacific,Wool Blanket,5,94.90,SGD,Shipped
+ORD-10888,2025-03-22,North America,Insulated Bottle,5,20.90,USD,Shipped
+ORD-10889,2025-03-22,Latin America,Desk Organizer,2,87.90,USD,Delivered
+ORD-10890,2025-03-22,Latin America,Travel Pouch,1,64.90,USD,Pending
+ORD-10891,2025-03-22,Asia Pacific,Wool Blanket,9,22.90,SGD,Pending
+ORD-10892,2025-03-23,Asia Pacific,Wool Blanket,9,75.90,SGD,Shipped
+ORD-10893,2025-03-23,Europe,Trail Backpack,3,,EUR,Shipped
+ORD-10894,2025-03-23,North America,Trail Backpack,2,59.90,USD,Shipped
+ORD-10895,2025-03-23,North America,Travel Pouch,9,16.90,USD,Delivered
+ORD-10896,2025-03-23,Asia Pacific,Insulated Bottle,5,51.90,SGD,Shipped
+ORD-10897,2025-03-23,Asia Pacific,Travel Pouch,1,67.90,SGD,Delivered
+ORD-10898,2025-03-23,Asia Pacific,Wool Blanket,1,50.90,SGD,Delivered
+ORD-10899,2025-03-23,Asia Pacific,Insulated Bottle,2,73.90,SGD,Delivered
+ORD-10900,2025-03-23,Latin America,Travel Pouch,8,34.90,USD,Shipped
+ORD-10901,2025-03-23,North America,Desk Organizer,3,76.90,USD,Shipped
+ORD-10902,2025-03-23,North America,Trail Backpack,4,61.90,USD,Delivered
+ORD-10903,2025-03-24,Europe,Travel Pouch,6,40.90,EUR,Delivered
+ORD-10904,2025-03-24,Asia Pacific,Desk Organizer,2,46.90,SGD,Returned
+ORD-10905,2025-03-24,Asia Pacific,Daily Tote,3,67.90,SGD,Shipped
+ORD-10906,2025-03-24,Latin America,Daily Tote,5,21.90,USD,Delivered
+ORD-10907,2025-03-24,North America,Insulated Bottle,9,39.90,USD,Delivered
+ORD-10908,2025-03-24,North America,Trail Backpack,1,24.90,USD,Delivered
+ORD-10909,2025-03-24,Latin America,Wool Blanket,8,74.90,USD,Shipped
+ORD-10910,2025-03-24,Europe,Insulated Bottle,3,72.90,EUR,Delivered
+ORD-10911,2025-03-24,Europe,Desk Organizer,5,36.90,EUR,Delivered
+ORD-10912,2025-03-24,Europe,Trail Backpack,8,94.90,EUR,Delivered
+ORD-10913,2025-03-24,Asia Pacific,Desk Organizer,7,79.90,SGD,Shipped
+ORD-10914,2025-03-25,Asia Pacific,Daily Tote,4,79.90,SGD,Delivered
+ORD-10915,2025-03-25,North America,Desk Organizer,4,71.90,USD,Shipped
+ORD-10916,2025-03-25,Asia Pacific,Wool Blanket,5,16.90,SGD,Shipped
+ORD-10917,2025-03-25,North America,Travel Pouch,6,21.90,USD,Delivered
+ORD-10918,2025-03-25,Latin America,Trail Backpack,5,73.90,USD,Shipped
+ORD-10919,2025-03-25,Asia Pacific,Wool Blanket,6,17.90,SGD,Shipped
+ORD-10920,2025-03-25,Asia Pacific,Trail Backpack,7,71.90,SGD,Pending
+ORD-10921,2025-03-25,Latin America,Desk Organizer,2,30.90,USD,Delivered
+ORD-10922,2025-03-25,Europe,Desk Organizer,7,52.90,EUR,Pending
+ORD-10923,2025-03-25,Latin America,Daily Tote,7,81.90,USD,Delivered
+ORD-10924,2025-03-25,Latin America,Daily Tote,7,94.90,USD,Shipped
+ORD-10925,2025-03-26,Latin America,Trail Backpack,9,55.90,USD,Delivered
+ORD-10926,2025-03-26,Latin America,Trail Backpack,7,91.90,USD,Shipped
+ORD-10927,2025-03-26,Asia Pacific,Wool Blanket,2,23.90,SGD,Pending
+ORD-10928,2025-03-26,Latin America,Insulated Bottle,2,31.90,USD,Pending
+ORD-10929,2025-03-26,Europe,Insulated Bottle,2,50.90,EUR,Delivered
+ORD-10930,2025-03-26,North America,Trail Backpack,1,90.90,USD,Delivered
+ORD-10931,2025-03-26,North America,Daily Tote,3,35.90,USD,Pending
+ORD-10932,2025-03-26,Europe,Trail Backpack,1,49.90,EUR,Pending
+ORD-10933,2025-03-26,Europe,Wool Blanket,6,84.90,EUR,Delivered
+ORD-10934,2025-03-26,Latin America,Wool Blanket,9,84.90,USD,Shipped
+ORD-10935,2025-03-26,Latin America,Insulated Bottle,5,66.90,USD,Shipped
+ORD-10936,2025-03-27,Europe,Wool Blanket,3,30.90,EUR,Pending
+ORD-10937,2025-03-27,North America,Insulated Bottle,5,62.90,USD,Shipped
+ORD-10938,2025-03-27,North America,Trail Backpack,9,83.90,USD,Delivered
+ORD-10939,2025-03-27,Latin America,Trail Backpack,9,32.90,USD,Pending
+ORD-10940,2025-03-27,Asia Pacific,Desk Organizer,9,,SGD,Shipped
+ORD-10941,2025-03-27,North America,Travel Pouch,3,26.90,USD,Shipped
+ORD-10942,2025-03-27,Asia Pacific,Desk Organizer,8,33.90,SGD,Shipped
+ORD-10943,2025-03-27,Asia Pacific,Desk Organizer,6,90.90,SGD,Shipped
+ORD-10944,2025-03-27,North America,Insulated Bottle,8,15.90,USD,Shipped
+ORD-10945,2025-03-27,Asia Pacific,Trail Backpack,6,83.90,SGD,Pending
+ORD-10946,2025-03-27,Asia Pacific,Trail Backpack,9,23.90,SGD,Returned
+ORD-10947,2025-03-28,North America,Wool Blanket,6,21.90,USD,Shipped
+ORD-10948,2025-03-28,Europe,Travel Pouch,9,49.90,EUR,Delivered
+ORD-10949,2025-03-28,North America,Wool Blanket,1,85.90,USD,Shipped
+ORD-10950,2025-03-28,Europe,Travel Pouch,8,83.90,EUR,Pending
+ORD-10951,2025-03-28,North America,Wool Blanket,1,92.90,USD,Shipped
+ORD-10952,2025-03-28,Asia Pacific,Trail Backpack,8,34.90,SGD,Delivered
+ORD-10953,2025-03-28,North America,Wool Blanket,2,37.90,USD,Delivered
+ORD-10954,2025-03-28,Europe,Travel Pouch,5,34.90,EUR,Shipped
+ORD-10955,2025-03-28,Latin America,Travel Pouch,6,36.90,USD,Pending
+ORD-10956,2025-03-28,Latin America,Desk Organizer,3,20.90,USD,Delivered
+ORD-10957,2025-03-28,Europe,Trail Backpack,7,26.90,EUR,Delivered
+ORD-10958,2025-03-29,Europe,Trail Backpack,8,47.90,EUR,Delivered
+ORD-10959,2025-03-29,Europe,Travel Pouch,2,24.90,EUR,Delivered
+ORD-10960,2025-03-29,North America,Wool Blanket,1,66.90,USD,Shipped
+ORD-10961,2025-03-29,Asia Pacific,Desk Organizer,3,82.90,SGD,Shipped
+ORD-10962,2025-03-29,Europe,Wool Blanket,3,63.90,EUR,Returned
+ORD-10963,2025-03-29,Latin America,Daily Tote,7,72.90,USD,Shipped
+ORD-10964,2025-03-29,Europe,Daily Tote,1,86.90,EUR,Shipped
+ORD-10965,2025-03-29,Latin America,Travel Pouch,8,77.90,USD,Returned
+ORD-10966,2025-03-29,Asia Pacific,Desk Organizer,4,32.90,SGD,Delivered
+ORD-10967,2025-03-29,Latin America,Daily Tote,3,73.90,USD,Delivered
+ORD-10968,2025-03-29,Europe,Daily Tote,4,74.90,EUR,Pending
+ORD-10969,2025-03-30,Europe,Insulated Bottle,7,90.90,EUR,Shipped
+ORD-10970,2025-03-30,Asia Pacific,Wool Blanket,6,42.90,SGD,Returned
+ORD-10971,2025-03-30,Europe,Trail Backpack,5,78.90,EUR,Pending
+ORD-10972,2025-03-30,Asia Pacific,Daily Tote,1,76.90,SGD,Delivered
+ORD-10973,2025-03-30,Asia Pacific,Desk Organizer,1,60.90,SGD,Shipped
+ORD-10974,2025-03-30,North America,Insulated Bottle,4,64.90,USD,Shipped
+ORD-10975,2025-03-30,Asia Pacific,Wool Blanket,4,77.90,SGD,Delivered
+ORD-10976,2025-03-30,Latin America,Daily Tote,8,32.90,USD,Delivered
+ORD-10977,2025-03-30,North America,Desk Organizer,4,71.90,USD,Delivered
+ORD-10978,2025-03-30,Asia Pacific,Desk Organizer,9,74.90,SGD,Shipped
+ORD-10979,2025-03-30,Asia Pacific,Insulated Bottle,9,27.90,SGD,Delivered
+ORD-10980,2025-03-31,North America,Trail Backpack,3,77.90,USD,Delivered
+ORD-10981,2025-03-31,North America,Insulated Bottle,9,67.90,USD,Delivered
+ORD-10982,2025-03-31,Asia Pacific,Wool Blanket,1,78.90,SGD,Delivered
+ORD-10983,2025-03-31,Latin America,Trail Backpack,1,90.90,USD,Shipped
+ORD-10984,2025-03-31,Asia Pacific,Desk Organizer,7,43.90,SGD,Delivered
+ORD-10985,2025-03-31,Asia Pacific,Trail Backpack,2,69.90,SGD,Delivered
+ORD-10986,2025-03-31,Europe,Insulated Bottle,1,90.90,EUR,Shipped
+ORD-10987,2025-03-31,Europe,Desk Organizer,4,,EUR,Shipped
+ORD-10988,2025-03-31,Asia Pacific,Trail Backpack,9,19.90,SGD,Delivered
+ORD-10989,2025-03-31,Asia Pacific,Desk Organizer,9,64.90,SGD,Delivered
+ORD-10990,2025-03-31,Europe,Daily Tote,7,33.90,EUR,Delivered
+ORD-10991,2025-04-01,Europe,Travel Pouch,7,20.90,EUR,Pending
+ORD-10992,2025-04-01,Europe,Desk Organizer,3,51.90,EUR,Shipped
+ORD-10993,2025-04-01,Latin America,Desk Organizer,4,62.90,USD,Delivered
+ORD-10994,2025-04-01,North America,Daily Tote,2,38.90,USD,Pending
+ORD-10995,2025-04-01,Europe,Desk Organizer,1,37.90,EUR,Delivered
+ORD-10996,2025-04-01,North America,Daily Tote,9,91.90,USD,Shipped
+ORD-10997,2025-04-01,North America,Trail Backpack,7,65.90,USD,Delivered
+ORD-10998,2025-04-01,Asia Pacific,Daily Tote,5,84.90,SGD,Shipped
+ORD-10999,2025-04-01,Europe,Trail Backpack,9,74.90,EUR,Shipped
+ORD-11000,2025-04-01,North America,Wool Blanket,8,67.90,USD,Delivered
+ORD-11001,2025-04-01,Europe,Trail Backpack,5,40.90,EUR,Pending
+ORD-11002,2025-04-02,Asia Pacific,Insulated Bottle,5,88.90,SGD,Pending
+ORD-11003,2025-04-02,Europe,Travel Pouch,8,60.90,EUR,Delivered
+ORD-11004,2025-04-02,Latin America,Trail Backpack,2,27.90,USD,Delivered
+ORD-11005,2025-04-02,Europe,Travel Pouch,7,72.90,EUR,Delivered
+ORD-11006,2025-04-02,Europe,Wool Blanket,6,46.90,EUR,Delivered
+ORD-11007,2025-04-02,Europe,Trail Backpack,8,62.90,EUR,Delivered
+ORD-11008,2025-04-02,Latin America,Trail Backpack,3,15.90,USD,Shipped
+ORD-11009,2025-04-02,North America,Trail Backpack,3,83.90,USD,Delivered
+ORD-11010,2025-04-02,North America,Travel Pouch,4,93.90,USD,Pending
+ORD-11011,2025-04-02,Latin America,Trail Backpack,5,74.90,USD,Delivered
+ORD-11012,2025-04-02,Latin America,Insulated Bottle,1,73.90,USD,Delivered
+ORD-11013,2025-04-03,Asia Pacific,Travel Pouch,4,36.90,SGD,Pending
+ORD-11014,2025-04-03,Asia Pacific,Desk Organizer,5,77.90,SGD,Delivered
+ORD-11015,2025-04-03,North America,Travel Pouch,4,40.90,USD,Delivered
+ORD-11016,2025-04-03,Europe,Insulated Bottle,3,26.90,EUR,Delivered
+ORD-11017,2025-04-03,Europe,Daily Tote,9,56.90,EUR,Pending
+ORD-11018,2025-04-03,Latin America,Insulated Bottle,9,75.90,USD,Delivered
+ORD-11019,2025-04-03,Latin America,Wool Blanket,1,56.90,USD,Delivered
+ORD-11020,2025-04-03,North America,Wool Blanket,8,48.90,USD,Delivered
+ORD-11021,2025-04-03,North America,Trail Backpack,4,26.90,USD,Delivered
+ORD-11022,2025-04-03,Asia Pacific,Wool Blanket,7,80.90,SGD,Delivered
+ORD-11023,2025-04-03,North America,Travel Pouch,2,41.90,USD,Delivered
+ORD-11024,2025-04-04,Europe,Daily Tote,6,29.90,EUR,Shipped
+ORD-11025,2025-04-04,Asia Pacific,Travel Pouch,5,60.90,SGD,Delivered
+ORD-11026,2025-04-04,Asia Pacific,Desk Organizer,1,90.90,SGD,Delivered
+ORD-11027,2025-04-04,North America,Wool Blanket,3,31.90,USD,Delivered
+ORD-11028,2025-04-04,Asia Pacific,Daily Tote,8,89.90,SGD,Delivered
+ORD-11029,2025-04-04,Europe,Daily Tote,8,62.90,EUR,Pending
+ORD-11030,2025-04-04,Asia Pacific,Wool Blanket,7,35.90,SGD,Pending
+ORD-11031,2025-04-04,Latin America,Insulated Bottle,9,49.90,USD,Delivered
+ORD-11032,2025-04-04,Latin America,Insulated Bottle,7,39.90,USD,Shipped
+ORD-11033,2025-04-04,North America,Daily Tote,9,74.90,USD,Delivered
+ORD-11034,2025-04-04,Latin America,Travel Pouch,5,,USD,Delivered
+ORD-11035,2025-04-05,Asia Pacific,Daily Tote,6,73.90,SGD,Shipped
+ORD-11036,2025-04-05,Asia Pacific,Trail Backpack,8,49.90,SGD,Returned
+ORD-11037,2025-04-05,Latin America,Insulated Bottle,9,40.90,USD,Shipped
+ORD-11038,2025-04-05,Asia Pacific,Daily Tote,8,24.90,SGD,Shipped
+ORD-11039,2025-04-05,North America,Insulated Bottle,9,54.90,USD,Shipped
+ORD-11040,2025-04-05,Latin America,Insulated Bottle,1,58.90,USD,Shipped
+ORD-11041,2025-04-05,Asia Pacific,Daily Tote,6,62.90,SGD,Delivered
+ORD-11042,2025-04-05,North America,Daily Tote,2,26.90,USD,Shipped
+ORD-11043,2025-04-05,Latin America,Daily Tote,1,61.90,USD,Delivered
+ORD-11044,2025-04-05,Latin America,Desk Organizer,3,73.90,USD,Shipped
+ORD-11045,2025-04-05,Asia Pacific,Travel Pouch,6,32.90,SGD,Delivered
+ORD-11046,2025-04-06,North America,Trail Backpack,4,65.90,USD,Shipped
+ORD-11047,2025-04-06,North America,Daily Tote,4,79.90,USD,Delivered
+ORD-11048,2025-04-06,Europe,Insulated Bottle,8,94.90,EUR,Shipped
+ORD-11049,2025-04-06,Europe,Desk Organizer,1,52.90,EUR,Delivered
+ORD-11050,2025-04-06,Asia Pacific,Wool Blanket,4,87.90,SGD,Shipped
+ORD-11051,2025-04-06,Latin America,Insulated Bottle,2,31.90,USD,Pending
+ORD-11052,2025-04-06,North America,Wool Blanket,7,73.90,USD,Pending
+ORD-11053,2025-04-06,Asia Pacific,Daily Tote,9,69.90,SGD,Delivered
+ORD-11054,2025-04-06,Latin America,Daily Tote,2,71.90,USD,Shipped
+ORD-11055,2025-04-06,Asia Pacific,Trail Backpack,7,75.90,SGD,Delivered
+ORD-11056,2025-04-06,Latin America,Daily Tote,4,19.90,USD,Delivered
+ORD-11057,2025-04-07,North America,Insulated Bottle,9,72.90,USD,Pending
+ORD-11058,2025-04-07,Latin America,Wool Blanket,5,80.90,USD,Delivered
+ORD-11059,2025-04-07,Latin America,Insulated Bottle,4,56.90,USD,Pending
+ORD-11060,2025-04-07,Europe,Insulated Bottle,4,55.90,EUR,Shipped
+ORD-11061,2025-04-07,Latin America,Trail Backpack,3,36.90,USD,Delivered
+ORD-11062,2025-04-07,Asia Pacific,Insulated Bottle,7,55.90,SGD,Delivered
+ORD-11063,2025-04-07,Asia Pacific,Wool Blanket,3,81.90,SGD,Shipped
+ORD-11064,2025-04-07,North America,Insulated Bottle,5,16.90,USD,Pending
+ORD-11065,2025-04-07,Asia Pacific,Daily Tote,4,78.90,SGD,Delivered
+ORD-11066,2025-04-07,North America,Daily Tote,2,85.90,USD,Delivered
+ORD-11067,2025-04-07,Europe,Insulated Bottle,3,86.90,EUR,Delivered
+ORD-11068,2025-04-08,Europe,Insulated Bottle,5,24.90,EUR,Delivered
+ORD-11069,2025-04-08,Latin America,Insulated Bottle,2,71.90,USD,Shipped
+ORD-11070,2025-04-08,Asia Pacific,Travel Pouch,7,80.90,SGD,Delivered
+ORD-11071,2025-04-08,Asia Pacific,Daily Tote,6,28.90,SGD,Delivered
+ORD-11072,2025-04-08,North America,Daily Tote,3,62.90,USD,Shipped
+ORD-11073,2025-04-08,Latin America,Trail Backpack,7,70.90,USD,Shipped
+ORD-11074,2025-04-08,Asia Pacific,Insulated Bottle,1,67.90,SGD,Delivered
+ORD-11075,2025-04-08,North America,Daily Tote,6,84.90,USD,Delivered
+ORD-11076,2025-04-08,Latin America,Desk Organizer,3,37.90,USD,Delivered
+ORD-11077,2025-04-08,Latin America,Desk Organizer,9,20.90,USD,Shipped
+ORD-11078,2025-04-08,North America,Desk Organizer,4,91.90,USD,Delivered
+ORD-11079,2025-04-09,Europe,Wool Blanket,9,61.90,EUR,Shipped
+ORD-11080,2025-04-09,Europe,Insulated Bottle,3,55.90,EUR,Delivered
+ORD-11081,2025-04-09,Latin America,Wool Blanket,6,,USD,Delivered
+ORD-11082,2025-04-09,Latin America,Daily Tote,8,64.90,USD,Delivered
+ORD-11083,2025-04-09,Europe,Daily Tote,5,93.90,EUR,Delivered
+ORD-11084,2025-04-09,Europe,Wool Blanket,3,39.90,EUR,Delivered
+ORD-11085,2025-04-09,Latin America,Wool Blanket,2,50.90,USD,Delivered
+ORD-11086,2025-04-09,Latin America,Wool Blanket,9,75.90,USD,Pending
+ORD-11087,2025-04-09,North America,Travel Pouch,6,72.90,USD,Delivered
+ORD-11088,2025-04-09,Latin America,Daily Tote,5,22.90,USD,Shipped
+ORD-11089,2025-04-09,Asia Pacific,Desk Organizer,9,93.90,SGD,Pending
+ORD-11090,2025-04-10,North America,Desk Organizer,9,22.90,USD,Shipped
+ORD-11091,2025-04-10,North America,Daily Tote,1,50.90,USD,Delivered
+ORD-11092,2025-04-10,North America,Insulated Bottle,5,53.90,USD,Delivered
+ORD-11093,2025-04-10,North America,Desk Organizer,4,81.90,USD,Shipped
+ORD-11094,2025-04-10,Europe,Desk Organizer,3,67.90,EUR,Delivered
+ORD-11095,2025-04-10,Asia Pacific,Desk Organizer,7,59.90,SGD,Shipped
+ORD-11096,2025-04-10,Europe,Trail Backpack,7,47.90,EUR,Delivered
+ORD-11097,2025-04-10,Latin America,Travel Pouch,1,29.90,USD,Delivered
+ORD-11098,2025-04-10,Latin America,Insulated Bottle,4,65.90,USD,Delivered
+ORD-11099,2025-04-10,Europe,Trail Backpack,7,19.90,EUR,Delivered
+ORD-11100,2025-04-10,Latin America,Insulated Bottle,5,37.90,USD,Pending
+ORD-11101,2025-04-11,Europe,Trail Backpack,3,80.90,EUR,Delivered
+ORD-11102,2025-04-11,Asia Pacific,Travel Pouch,6,22.90,SGD,Shipped
+ORD-11103,2025-04-11,Asia Pacific,Desk Organizer,7,50.90,SGD,Shipped
+ORD-11104,2025-04-11,Asia Pacific,Trail Backpack,8,70.90,SGD,Delivered
+ORD-11105,2025-04-11,Latin America,Insulated Bottle,4,90.90,USD,Pending
+ORD-11106,2025-04-11,Asia Pacific,Daily Tote,6,83.90,SGD,Shipped
+ORD-11107,2025-04-11,Europe,Trail Backpack,7,82.90,EUR,Pending
+ORD-11108,2025-04-11,North America,Travel Pouch,4,36.90,USD,Returned
+ORD-11109,2025-04-11,Latin America,Travel Pouch,6,30.90,USD,Delivered
+ORD-11110,2025-04-11,Latin America,Desk Organizer,2,69.90,USD,Shipped
+ORD-11111,2025-04-11,Asia Pacific,Wool Blanket,4,35.90,SGD,Pending
+ORD-11112,2025-04-12,Asia Pacific,Wool Blanket,1,69.90,SGD,Delivered
+ORD-11113,2025-04-12,Latin America,Daily Tote,2,23.90,USD,Shipped
+ORD-11114,2025-04-12,Europe,Trail Backpack,8,52.90,EUR,Pending
+ORD-11115,2025-04-12,Latin America,Wool Blanket,1,86.90,USD,Delivered
+ORD-11116,2025-04-12,Latin America,Trail Backpack,4,44.90,USD,Delivered
+ORD-11117,2025-04-12,Asia Pacific,Travel Pouch,2,71.90,SGD,Delivered
+ORD-11118,2025-04-12,Latin America,Desk Organizer,4,31.90,USD,Delivered
+ORD-11119,2025-04-12,North America,Desk Organizer,3,53.90,USD,Shipped
+ORD-11120,2025-04-12,Europe,Insulated Bottle,5,39.90,EUR,Delivered
+ORD-11121,2025-04-12,Europe,Desk Organizer,8,90.90,EUR,Shipped
+ORD-11122,2025-04-12,Asia Pacific,Desk Organizer,2,72.90,SGD,Delivered
+ORD-11123,2025-04-13,North America,Trail Backpack,2,48.90,USD,Delivered
+ORD-11124,2025-04-13,Asia Pacific,Trail Backpack,4,43.90,SGD,Delivered
+ORD-11125,2025-04-13,Latin America,Travel Pouch,7,26.90,USD,Delivered
+ORD-11126,2025-04-13,Asia Pacific,Desk Organizer,4,23.90,SGD,Shipped
+ORD-11127,2025-04-13,North America,Trail Backpack,9,62.90,USD,Delivered
+ORD-11128,2025-04-13,Asia Pacific,Desk Organizer,6,,SGD,Returned
+ORD-11129,2025-04-13,Asia Pacific,Trail Backpack,6,56.90,SGD,Delivered
+ORD-11130,2025-04-13,Latin America,Insulated Bottle,5,68.90,USD,Shipped
+ORD-11131,2025-04-13,Asia Pacific,Travel Pouch,1,71.90,SGD,Delivered
+ORD-11132,2025-04-13,Europe,Desk Organizer,7,53.90,EUR,Shipped
+ORD-11133,2025-04-13,Europe,Daily Tote,4,90.90,EUR,Pending
+ORD-11134,2025-04-14,Asia Pacific,Wool Blanket,7,26.90,SGD,Shipped
+ORD-11135,2025-04-14,Europe,Wool Blanket,4,39.90,EUR,Shipped
+ORD-11136,2025-04-14,Latin America,Wool Blanket,6,86.90,USD,Delivered
+ORD-11137,2025-04-14,Asia Pacific,Trail Backpack,4,88.90,SGD,Delivered
+ORD-11138,2025-04-14,Asia Pacific,Trail Backpack,6,90.90,SGD,Delivered
+ORD-11139,2025-04-14,North America,Insulated Bottle,3,55.90,USD,Shipped
+ORD-11140,2025-04-14,North America,Daily Tote,3,41.90,USD,Shipped
+ORD-11141,2025-04-14,Latin America,Trail Backpack,3,67.90,USD,Shipped
+ORD-11142,2025-04-14,Latin America,Trail Backpack,8,36.90,USD,Shipped
+ORD-11143,2025-04-14,North America,Wool Blanket,7,75.90,USD,Pending
+ORD-11144,2025-04-14,North America,Desk Organizer,6,94.90,USD,Pending
+ORD-11145,2025-04-15,North America,Daily Tote,6,77.90,USD,Delivered
+ORD-11146,2025-04-15,Latin America,Desk Organizer,7,78.90,USD,Pending
+ORD-11147,2025-04-15,North America,Wool Blanket,5,79.90,USD,Shipped
+ORD-11148,2025-04-15,Latin America,Travel Pouch,1,21.90,USD,Pending
+ORD-11149,2025-04-15,Asia Pacific,Insulated Bottle,7,57.90,SGD,Delivered
+ORD-11150,2025-04-15,Asia Pacific,Trail Backpack,8,87.90,SGD,Shipped
+ORD-11151,2025-04-15,Europe,Desk Organizer,2,93.90,EUR,Delivered
+ORD-11152,2025-04-15,Latin America,Desk Organizer,9,25.90,USD,Shipped
+ORD-11153,2025-04-15,North America,Daily Tote,7,73.90,USD,Pending
+ORD-11154,2025-04-15,Latin America,Insulated Bottle,5,27.90,USD,Shipped
+ORD-11155,2025-04-15,Europe,Desk Organizer,9,52.90,EUR,Delivered
+ORD-11156,2025-04-16,Asia Pacific,Daily Tote,1,87.90,SGD,Delivered
+ORD-11157,2025-04-16,Latin America,Travel Pouch,2,75.90,USD,Delivered
+ORD-11158,2025-04-16,Asia Pacific,Wool Blanket,9,77.90,SGD,Pending
+ORD-11159,2025-04-16,Latin America,Trail Backpack,7,35.90,USD,Delivered
+ORD-11160,2025-04-16,Europe,Desk Organizer,9,72.90,EUR,Pending
+ORD-11161,2025-04-16,Asia Pacific,Insulated Bottle,9,61.90,SGD,Shipped
+ORD-11162,2025-04-16,Latin America,Desk Organizer,7,29.90,USD,Pending
+ORD-11163,2025-04-16,Europe,Trail Backpack,6,39.90,EUR,Shipped
+ORD-11164,2025-04-16,Asia Pacific,Daily Tote,5,83.90,SGD,Pending
+ORD-11165,2025-04-16,Europe,Daily Tote,9,17.90,EUR,Delivered
+ORD-11166,2025-04-16,Europe,Travel Pouch,5,29.90,EUR,Delivered
+ORD-11167,2025-04-17,Asia Pacific,Desk Organizer,1,38.90,SGD,Pending
+ORD-11168,2025-04-17,Europe,Trail Backpack,2,90.90,EUR,Shipped
+ORD-11169,2025-04-17,Europe,Daily Tote,8,15.90,EUR,Shipped
+ORD-11170,2025-04-17,Europe,Wool Blanket,3,81.90,EUR,Delivered
+ORD-11171,2025-04-17,Asia Pacific,Travel Pouch,5,29.90,SGD,Pending
+ORD-11172,2025-04-17,Europe,Desk Organizer,9,88.90,EUR,Delivered
+ORD-11173,2025-04-17,Asia Pacific,Desk Organizer,5,91.90,SGD,Delivered
+ORD-11174,2025-04-17,Asia Pacific,Travel Pouch,8,23.90,SGD,Delivered
+ORD-11175,2025-04-17,Europe,Daily Tote,3,,EUR,Pending
+ORD-11176,2025-04-17,Asia Pacific,Daily Tote,8,74.90,SGD,Delivered
+ORD-11177,2025-04-17,Asia Pacific,Daily Tote,5,19.90,SGD,Pending
+ORD-11178,2025-04-18,North America,Desk Organizer,3,93.90,USD,Delivered
+ORD-11179,2025-04-18,North America,Travel Pouch,5,30.90,USD,Delivered
+ORD-11180,2025-04-18,Europe,Daily Tote,9,78.90,EUR,Delivered
+ORD-11181,2025-04-18,Asia Pacific,Wool Blanket,8,86.90,SGD,Delivered
+ORD-11182,2025-04-18,Latin America,Wool Blanket,8,73.90,USD,Pending
+ORD-11183,2025-04-18,Latin America,Daily Tote,2,94.90,USD,Delivered
+ORD-11184,2025-04-18,Europe,Travel Pouch,8,24.90,EUR,Delivered
+ORD-11185,2025-04-18,Asia Pacific,Daily Tote,3,91.90,SGD,Delivered
+ORD-11186,2025-04-18,Latin America,Wool Blanket,4,37.90,USD,Delivered
+ORD-11187,2025-04-18,Asia Pacific,Wool Blanket,4,39.90,SGD,Shipped
+ORD-11188,2025-04-18,Asia Pacific,Travel Pouch,9,41.90,SGD,Delivered
+ORD-11189,2025-04-19,Asia Pacific,Desk Organizer,2,37.90,SGD,Pending
+ORD-11190,2025-04-19,Europe,Daily Tote,8,40.90,EUR,Delivered
+ORD-11191,2025-04-19,Asia Pacific,Wool Blanket,5,22.90,SGD,Returned
+ORD-11192,2025-04-19,Europe,Daily Tote,5,31.90,EUR,Shipped
+ORD-11193,2025-04-19,North America,Travel Pouch,4,81.90,USD,Pending
+ORD-11194,2025-04-19,Asia Pacific,Wool Blanket,7,36.90,SGD,Delivered
+ORD-11195,2025-04-19,Europe,Insulated Bottle,8,42.90,EUR,Shipped
+ORD-11196,2025-04-19,Europe,Wool Blanket,3,51.90,EUR,Delivered
+ORD-11197,2025-04-19,Latin America,Wool Blanket,9,51.90,USD,Delivered
+ORD-11198,2025-04-19,North America,Trail Backpack,3,93.90,USD,Shipped
+ORD-11199,2025-04-19,Europe,Insulated Bottle,8,72.90,EUR,Delivered
+ORD-11200,2025-04-20,North America,Daily Tote,3,79.90,USD,Delivered
+ORD-11201,2025-04-20,North America,Travel Pouch,7,78.90,USD,Delivered
+ORD-11202,2025-04-20,Asia Pacific,Daily Tote,7,34.90,SGD,Delivered
+ORD-11203,2025-04-20,Asia Pacific,Travel Pouch,7,67.90,SGD,Shipped
+ORD-11204,2025-04-20,Europe,Travel Pouch,5,41.90,EUR,Delivered
+ORD-11205,2025-04-20,Latin America,Wool Blanket,4,16.90,USD,Delivered
+ORD-11206,2025-04-20,Latin America,Desk Organizer,9,90.90,USD,Delivered
+ORD-11207,2025-04-20,Europe,Wool Blanket,5,61.90,EUR,Shipped
+ORD-11208,2025-04-20,Asia Pacific,Wool Blanket,4,15.90,SGD,Shipped
+ORD-11209,2025-04-20,Latin America,Daily Tote,6,64.90,USD,Returned
+ORD-11210,2025-04-20,North America,Wool Blanket,7,42.90,USD,Shipped
+ORD-11211,2025-04-21,Latin America,Travel Pouch,8,75.90,USD,Delivered
+ORD-11212,2025-04-21,Latin America,Trail Backpack,3,21.90,USD,Pending
+ORD-11213,2025-04-21,Latin America,Desk Organizer,2,72.90,USD,Delivered
+ORD-11214,2025-04-21,Asia Pacific,Desk Organizer,4,74.90,SGD,Delivered
+ORD-11215,2025-04-21,Europe,Desk Organizer,4,67.90,EUR,Delivered
+ORD-11216,2025-04-21,Asia Pacific,Daily Tote,8,25.90,SGD,Delivered
+ORD-11217,2025-04-21,North America,Wool Blanket,4,63.90,USD,Returned
+ORD-11218,2025-04-21,Latin America,Daily Tote,8,71.90,USD,Pending
+ORD-11219,2025-04-21,North America,Daily Tote,6,41.90,USD,Shipped
+ORD-11220,2025-04-21,Asia Pacific,Travel Pouch,6,59.90,SGD,Pending
+ORD-11221,2025-04-21,Latin America,Trail Backpack,1,56.90,USD,Delivered
+ORD-11222,2025-04-22,Latin America,Travel Pouch,5,,USD,Delivered
+ORD-11223,2025-04-22,Europe,Wool Blanket,3,21.90,EUR,Pending
+ORD-11224,2025-04-22,North America,Wool Blanket,4,89.90,USD,Shipped
+ORD-11225,2025-04-22,Asia Pacific,Wool Blanket,2,24.90,SGD,Shipped
+ORD-11226,2025-04-22,Asia Pacific,Insulated Bottle,7,25.90,SGD,Shipped
+ORD-11227,2025-04-22,Latin America,Travel Pouch,9,18.90,USD,Shipped
+ORD-11228,2025-04-22,Latin America,Desk Organizer,5,60.90,USD,Shipped
+ORD-11229,2025-04-22,Asia Pacific,Desk Organizer,4,82.90,SGD,Shipped
+ORD-11230,2025-04-22,Asia Pacific,Wool Blanket,4,35.90,SGD,Delivered
+ORD-11231,2025-04-22,Latin America,Desk Organizer,9,28.90,USD,Delivered
+ORD-11232,2025-04-22,Latin America,Daily Tote,1,55.90,USD,Pending
+ORD-11233,2025-04-23,Latin America,Desk Organizer,6,70.90,USD,Shipped
+ORD-11234,2025-04-23,North America,Trail Backpack,3,57.90,USD,Returned
+ORD-11235,2025-04-23,Asia Pacific,Travel Pouch,8,19.90,SGD,Shipped
+ORD-11236,2025-04-23,Latin America,Daily Tote,1,39.90,USD,Shipped
+ORD-11237,2025-04-23,Latin America,Insulated Bottle,9,78.90,USD,Delivered
+ORD-11238,2025-04-23,North America,Insulated Bottle,4,18.90,USD,Shipped
+ORD-11239,2025-04-23,Europe,Insulated Bottle,5,28.90,EUR,Shipped
+ORD-11240,2025-04-23,North America,Desk Organizer,9,35.90,USD,Shipped
+ORD-11241,2025-04-23,North America,Insulated Bottle,3,90.90,USD,Delivered
+ORD-11242,2025-04-23,North America,Insulated Bottle,9,37.90,USD,Delivered
+ORD-11243,2025-04-23,Europe,Wool Blanket,2,47.90,EUR,Delivered
+ORD-11244,2025-04-24,North America,Daily Tote,5,39.90,USD,Delivered
+ORD-11245,2025-04-24,Europe,Travel Pouch,8,80.90,EUR,Delivered
+ORD-11246,2025-04-24,Asia Pacific,Insulated Bottle,3,54.90,SGD,Shipped
+ORD-11247,2025-04-24,Latin America,Daily Tote,8,75.90,USD,Delivered
+ORD-11248,2025-04-24,Latin America,Daily Tote,7,59.90,USD,Delivered
+ORD-11249,2025-04-24,North America,Trail Backpack,8,31.90,USD,Delivered
+ORD-11250,2025-04-24,Europe,Insulated Bottle,8,67.90,EUR,Shipped
+ORD-11251,2025-04-24,Asia Pacific,Wool Blanket,2,90.90,SGD,Shipped
+ORD-11252,2025-04-24,North America,Trail Backpack,8,77.90,USD,Delivered
+ORD-11253,2025-04-24,Asia Pacific,Wool Blanket,4,25.90,SGD,Delivered
+ORD-11254,2025-04-24,North America,Wool Blanket,2,84.90,USD,Pending
+ORD-11255,2025-04-25,North America,Insulated Bottle,9,46.90,USD,Delivered
+ORD-11256,2025-04-25,Europe,Travel Pouch,8,49.90,EUR,Pending
+ORD-11257,2025-04-25,North America,Desk Organizer,7,53.90,USD,Pending
+ORD-11258,2025-04-25,Europe,Trail Backpack,4,48.90,EUR,Delivered
+ORD-11259,2025-04-25,Europe,Insulated Bottle,2,90.90,EUR,Delivered
+ORD-11260,2025-04-25,Asia Pacific,Insulated Bottle,9,22.90,SGD,Delivered
+ORD-11261,2025-04-25,Asia Pacific,Daily Tote,3,52.90,SGD,Delivered
+ORD-11262,2025-04-25,Latin America,Daily Tote,6,86.90,USD,Delivered
+ORD-11263,2025-04-25,Europe,Travel Pouch,3,25.90,EUR,Delivered
+ORD-11264,2025-04-25,Latin America,Trail Backpack,5,34.90,USD,Shipped
+ORD-11265,2025-04-25,Europe,Insulated Bottle,3,31.90,EUR,Delivered
+ORD-11266,2025-04-26,Asia Pacific,Daily Tote,1,83.90,SGD,Delivered
+ORD-11267,2025-04-26,Asia Pacific,Insulated Bottle,2,35.90,SGD,Shipped
+ORD-11268,2025-04-26,North America,Desk Organizer,8,65.90,USD,Delivered
+ORD-11269,2025-04-26,North America,Trail Backpack,6,,USD,Shipped
+ORD-11270,2025-04-26,Latin America,Trail Backpack,6,36.90,USD,Pending
+ORD-11271,2025-04-26,Europe,Daily Tote,9,74.90,EUR,Delivered
+ORD-11272,2025-04-26,Europe,Desk Organizer,3,72.90,EUR,Delivered
+ORD-11273,2025-04-26,Asia Pacific,Insulated Bottle,1,91.90,SGD,Delivered
+ORD-11274,2025-04-26,Europe,Wool Blanket,7,27.90,EUR,Shipped
+ORD-11275,2025-04-26,Asia Pacific,Wool Blanket,7,85.90,SGD,Delivered
+ORD-11276,2025-04-26,Latin America,Travel Pouch,9,19.90,USD,Shipped
+ORD-11277,2025-04-27,Europe,Wool Blanket,5,65.90,EUR,Delivered
+ORD-11278,2025-04-27,Latin America,Trail Backpack,2,32.90,USD,Delivered
+ORD-11279,2025-04-27,Asia Pacific,Wool Blanket,1,53.90,SGD,Pending
+ORD-11280,2025-04-27,Europe,Travel Pouch,7,63.90,EUR,Delivered
+ORD-11281,2025-04-27,Asia Pacific,Wool Blanket,9,21.90,SGD,Delivered
+ORD-11282,2025-04-27,Europe,Trail Backpack,6,43.90,EUR,Shipped
+ORD-11283,2025-04-27,Latin America,Desk Organizer,9,19.90,USD,Shipped
+ORD-11284,2025-04-27,Asia Pacific,Wool Blanket,8,42.90,SGD,Shipped

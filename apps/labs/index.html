@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在本机浏览、清洗和核对表格。先用一份七行订单复现 DataKit 的导入与修复。">
+  ${robots}
+  <title>HANZIVA DataKit · HANZIVA Labs</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="labs.css">
+  <script src="labs.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到内容</a>
+  <header class="mast shell">
+    <a class="wordmark" href="#projects"><span class="mark" aria-hidden="true"></span>HANZIVA <span>Labs</span></a>
+    <nav aria-label="主导航">
+      <a href="#projects">项目目录</a>
+      <a href="#support">技术服务</a>
+      <button id="theme" type="button" hidden>外观</button>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="hero shell" aria-labelledby="project-title">
+      <div>
+        <p class="meta">HANZIVA Labs / 数据工具</p>
+        <h1 id="project-title" lang="en">DataKit</h1>
+        <p class="hero-lead">在本机核对订单数据</p>
+        <p class="lead">查看原文件里的错值、导入时的转换和模板修正后的结果。下一批表格可以重跑同一套规则。</p>
+        <div class="actions">
+          <a class="button primary" href="#workbench" id="open-example">打开工作台样例</a>
+          <a class="touch" href="import_edge_cases.csv" download>下载七行 CSV</a>
+        </div>
+      </div>
+      <figure class="specimen">
+        <div class="carbon">
+          <div class="paper">
+            <header><span id="paper-stage">模板修正</span><span id="paper-line">原文件第 4 行</span></header>
+            <p id="order-number">00125</p>
+            <dl>
+              <div><dt id="paper-label-one">金额</dt><dd id="paper-value-one">0.25</dd></div>
+              <div><dt id="paper-label-two">日期</dt><dd id="paper-value-two">2026-11-03</dd></div>
+            </dl>
+          </div>
+        </div>
+        <div class="scrubber" id="scrubber" hidden>
+          <label class="sr-only" for="stage">订单处理阶段</label>
+          <input id="stage" type="range" min="0" max="2" value="2" step="1" aria-describedby="stage-note">
+          <div id="hero-stages" class="stage-buttons" role="group" aria-label="选择订单处理阶段"></div>
+        </div>
+        <figcaption id="stage-note" aria-live="polite">示例模板把第 4 行的金额修正为 0.25，日期修正为 2026-11-03。</figcaption>
+      </figure>
+    </section>
+
+    <section class="section shell" id="workbench" aria-labelledby="work-title">
+      <header class="section-heading">
+        <div>
+          <h2 id="work-title" tabindex="-1">七行订单核对</h2>
+          <p>合成的 CSV 样例。选择一条记录，核对三个阶段的同一字段。</p>
+        </div>
+        <a class="button" href="import_edge_cases.pipeline.json" download>下载流水线 JSON</a>
+      </header>
+      <div id="example" hidden>
+        <div id="work-stages" class="stage-buttons" role="group" aria-label="工作台处理阶段"></div>
+        <div class="ledger">
+          <div class="table-region" tabindex="0" role="region" aria-label="七行订单明细，可横向滚动">
+            <table><caption class="sr-only">当前阶段的合成订单数据</caption><thead><tr id="column-headings"></tr></thead><tbody id="orders"></tbody></table>
+          </div>
+          <aside class="inspection" aria-labelledby="inspection-heading">
+            <h3 id="inspection-heading">记录核对</h3>
+            <p id="inspection-row"></p><p id="inspection-note"></p>
+          </aside>
+        </div>
+      </div>
+      <noscript><p>启用 JavaScript 可在页面切换阶段。也可下载 CSV 和流水线，在本机运行下面的命令。</p></noscript>
+      <details class="detail">
+        <summary>在自己的 DataKit 中复现</summary>
+        <p>把 CSV 和 JSON 放在同一目录。导入时将订单号和描述锁为文本、金额锁为精确小数、日期锁为日期、is_active 锁为布尔值。查看第 4 行的金额和日期转换失败，再应用模板。</p>
+        <pre><code>datakit run import_edge_cases.pipeline.json --preview
+datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</code></pre>
+        <p>预期输出 7 行，质量分 <strong id="quality-score">98.37</strong>，门槛 <span id="quality-minimum">90</span>。核对 00124 的空值、00126 的空字符串和精确金额，以及 00125 的两项修正。</p>
+      </details>
+      <details class="detail" id="monthly-reconciliation">
+        <summary>每月对账示例</summary>
+        <p>比较两批合成美元订单。将订单号锁为文本、金额锁为精确小数。以订单号为键，容差为 0.01 美元。先用重复键文件查看 00124 的两条记录，再换成本月文件完成对账。</p>
+        <div class="actions">
+          <a class="touch" href="reconciliation_previous.csv" download>上月订单 CSV</a>
+          <a class="touch" href="reconciliation_current.csv" download>本月订单 CSV</a>
+          <a class="touch" href="reconciliation_duplicate.csv" download>重复键 CSV</a>
+        </div>
+        <pre><code>datakit diff reconciliation_previous.csv reconciliation_current.csv --key order_id --column-type order_id=text --column-type amount=decimal --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
+        <p>按 JSONL 中的 <code>type</code> 字段计数，应得到新增 00125、删除 00123、修改 00124 各一条。00122 的变动为 1 美分，在容差内。</p>
+      </details>
+    </section>
+
+    <section class="section shell" id="release" aria-labelledby="release-title">
+      <header class="section-heading">
+        <div><h2 id="release-title">获取 DataKit</h2><p>版本 ${version} · ${project_status} · <a href="LICENSE.txt">MIT 许可</a></p></div>
+      </header>
+      <div class="actions">${release_links}</div>
+      <details class="detail">
+        <summary>性能与使用边界</summary>
+        <p>Apple M1 Max、32 GiB 上的 100 万行合成 CSV，从解码到首屏数据中位数 4.17 秒。已导入 Parquet 首屏 8.3 毫秒，筛选排序三次中最长 147.8 毫秒。结果使用系统缓存，计算时间不含浏览器绘制。单文件 Web 上传上限 256 MiB。</p>
+        <p><a href="benchmark.json" download>下载原始基准记录</a></p>
+      </details>
+    </section>
+
+    <section class="section shell" id="projects" aria-labelledby="projects-title">
+      <header class="section-heading"><div><h2 id="projects-title">HANZIVA Labs 项目目录</h2><p>开源软件、组件与技术实验。</p></div></header>
+      <div class="project">
+        <a href="#project-title" lang="en">HANZIVA DataKit</a>
+        <p>本地表格清洗与核对 · 数据工具 / 自动化 / Python SDK</p>
+        <span class="meta">${project_status}</span>
+      </div>
+    </section>
+
+    <section class="section shell" id="support" aria-labelledby="support-title">
+      <header class="section-heading"><div><h2 id="support-title">技术服务</h2><p>文件诊断或定制处理流程。</p></div></header>
+      <div class="actions">${contact_link}</div>
+      <details class="detail" id="brief" hidden>
+        <summary>准备需求简报</summary>
+        <p>填写任务信息和验收条件，将简报下载到本机。需要样本时再约定私密渠道。</p>
+        <form id="brief-form">
+          <label>服务类型<select name="service"><option>诊断文件问题</option><option>定制处理流程</option></select></label>
+          <label>任务与预期结果<textarea name="task" rows="3" maxlength="1600" required></textarea></label>
+          <label>格式、规模与频率<input name="format" maxlength="200"></label>
+          <label>运行环境与期限<input name="environment" maxlength="200"></label>
+          <label>验收条件<textarea name="acceptance" rows="3" maxlength="1600" required></textarea></label>
+          <button class="button primary" type="submit">保存简报到本机</button>
+          <p id="brief-status" role="status"></p>
+        </form>
+      </details>
+    </section>
+  </main>
+  <footer class="shell footer"><strong>HANZIVA Labs</strong><div>${maintainer_links}</div></footer>
+  <script type="application/json" id="demo-data">${demo}</script>
+</body>
+</html>
