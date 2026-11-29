@@ -21,7 +21,7 @@ datakit serve
 
 Use `shasum -a 256 hanziva_datakit-0.3.0-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.0-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.0-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
 
-Open the [local workbench](http://127.0.0.1:18765). Download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json), then follow the [order walkthrough](docs/edge-case-walkthrough.md).
+Open the [local workbench](http://127.0.0.1:18765). Download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) into the same folder, then follow the [order walkthrough](docs/edge-case-walkthrough.md). For its CLI commands, open a terminal in that folder.
 
 ### Build from source
 
