@@ -38,12 +38,12 @@ jobs:
             echo 'A release for this tag already exists; refusing to replace it.'
             exit 1
           fi
-          existing=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
-          if [ -n "$existing" ] && [ "$existing" != "$candidate" ]; then
-            echo 'The tag exists at another commit; refusing to replace it.'
-            exit 1
-          fi
-          if [ -z "$existing" ]; then
+          if existing=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null); then
+            if [ "$existing" != "$candidate" ]; then
+              echo 'The tag exists at another commit; refusing to replace it.'
+              exit 1
+            fi
+          else
             gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$candidate" >/dev/null
           fi
           cp docs/release-notes-0.4.0.md "$RUNNER_TEMP/release-notes.md"
