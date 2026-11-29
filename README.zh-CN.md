@@ -14,14 +14,14 @@ HANZIVA DataKit 是本地优先的开源数据工作台。可用浏览器、命�
 
 ### 安装公开预览版
 
-从 [v0.3.1 发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.1) 下载 Wheel 和同名 SHA-256 文件。使用 Python 3.11 或 3.12，在下载目录核对校验值后安装：
+从 [v0.3.2 发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.2) 下载 Wheel 和同名 SHA-256 文件。使用 Python 3.11 或 3.12，在下载目录核对校验值后安装：
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.1-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.3.2-py3-none-any.whl
 datakit serve
 ```
 
-macOS 可用 `shasum -a 256 hanziva_datakit-0.3.1-py3-none-any.whl`，Linux 可用 `sha256sum hanziva_datakit-0.3.1-py3-none-any.whl`，Windows PowerShell 可用 `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.1-py3-none-any.whl`。将计算结果与下载的校验文件比较。首次安装可能需要联网下载依赖。
+macOS 可用 `shasum -a 256 hanziva_datakit-0.3.2-py3-none-any.whl`，Linux 可用 `sha256sum hanziva_datakit-0.3.2-py3-none-any.whl`，Windows PowerShell 可用 `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.2-py3-none-any.whl`。将计算结果与下载的校验文件比较。首次安装可能需要联网下载依赖。
 
 打开 [本地工作台](http://127.0.0.1:18765)。将 [七行订单 CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) 和 [流水线 JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) 下载到同一文件夹，按照[订单教程](docs/edge-case-walkthrough.md)操作。使用教程中的命令行时，请在该文件夹打开终端。Windows 也可将上述命令中的 `python` 换成 `py`。
 

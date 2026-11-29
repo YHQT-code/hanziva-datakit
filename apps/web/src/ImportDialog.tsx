@@ -55,6 +55,7 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
   const [progress, setProgress] = useState<ImportProgress>()
   const [stopping, setStopping] = useState(false)
   const [paused, setPaused] = useState<number>()
+  const [lastImport, setLastImport] = useState<{imported: number; failed: number}>()
   const [previewResult, setPreviewResult] = useState<{entry: Entry; view: string; page: ImportPreview}>()
   const [fieldView, setFieldView] = useState<FieldView>()
   const [showSource, setShowSource] = useState(false)
@@ -194,6 +195,23 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
     setPending(false)
   }
 
+  async function replaceFailed(index: number, file: File) {
+    setPending(true)
+    try {
+      const form = new FormData()
+      form.set('file', file)
+      const upload = await request<Upload>('/uploads', form)
+      if (!mounted.current) { void request('/uploads/' + upload.token, undefined, 'DELETE').catch(() => {}); return }
+      tokens.current.add(upload.token)
+      setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []}])
+      setStageFailures(current => current.filter((_, position) => position !== index))
+    } catch (error) {
+      if (mounted.current) setStageFailures(current => current.map((failure, position) => position === index ? {file, error: (error as Error).message} : failure))
+    } finally {
+      if (mounted.current) setPending(false)
+    }
+  }
+
   useEffect(() => {
     setPreviewError('')
     if (!item) return
@@ -242,6 +260,7 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
     stopRequested.current = false
     setStopping(false)
     setPaused(undefined)
+    setLastImport(undefined)
     const added: Dataset[] = []
     const failures: string[] = []
     const retain: Entry[] = []
@@ -317,6 +336,7 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
       setEntries(retain)
       setActive(0)
       setErrors(failures)
+      setLastImport({imported: added.length, failed: failures.length})
       if (completed < total) setPaused(added.length)
     }
   }
@@ -339,6 +359,10 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
         `Import stopped. ${paused} datasets were added. Select Import to continue with the remaining items.`,
         `导入已停止，已入库 ${paused} 个数据集。选择“导入”可继续处理剩余项。`,
       )}</p>}
+      {lastImport && paused === undefined && <p role="status">{t(
+        `Last import: ${lastImport.imported} dataset(s) added; ${lastImport.failed} item(s) failed during import. Unstaged files and unresolved failures remain below.`,
+        `上次导入：已添加 ${lastImport.imported} 个数据集，${lastImport.failed} 项在提交时失败。未暂存文件和未解决的失败项保留在下方。`,
+      )}</p>}
       {pending && <p className="inline-status" role="status"><LoaderCircle className="spin" size={16}/>{draft && !restored ? t('Recovering import…', '正在恢复导入…') : t('Reading files…', '正在读取文件…')}</p>}
       {restoreError && <div className="error-banner" role="alert">{restoreError} <button onClick={() => void recoverDraft()}>{t('Retry recovery', '重试恢复')}</button></div>}
       {recovery && <p role="status">{t(
@@ -352,8 +376,17 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
           {(error === SQLITE_WAL_ERROR || error === localizeError(SQLITE_WAL_ERROR, 'zh')) && <div>
             <p>{t('On the original computer, keep the database and its required WAL file together. Open a terminal and run the following command, replacing the source path with the original database path:', '在保存原始数据库的电脑上，保留数据库及其所需 WAL 文件。在终端运行以下命令，并将源路径替换成原数据库路径：')}</p>
             <code>datakit snapshot-sqlite "path/to/source.db" --output "snapshot.sqlite"</code>
-            <p>{t('Use a new output filename. Close this dialog, then import the generated snapshot. A WAL file already lost cannot be recovered this way.', '输出文件名必须尚不存在。关闭此窗口后，导入生成的快照。已经丢失的 WAL 文件无法用此方法恢复。')}</p>
+            <p>{t('Use a new output filename, then choose the generated snapshot below. A WAL file already lost cannot be recovered this way.', '输出文件名必须尚不存在，然后在下方选择生成的快照。已经丢失的 WAL 文件无法用此方法恢复。')}</p>
           </div>}
+          <label>{t('Choose a replacement file', '选择替换文件')}{' '}
+            <input type="file" accept=".csv,.tsv,.xlsx,.json,.jsonl,.ndjson,.parquet,.sqlite,.sqlite3,.db" disabled={pending || loading} onChange={event => {
+              const replacement = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (replacement) void replaceFailed(index, replacement)
+            }}/>
+          </label>
+          <button type="button" disabled={pending || loading} onClick={() => setStageFailures(current => current.filter((_, position) => position !== index))}
+            aria-label={t(`Skip ${file.name}`, `跳过 ${file.name}`)}>{t('Skip this file', '跳过此文件')}</button>
         </div>)}
       </div>}
       {stageFailures.length > 0 && <button disabled={pending || loading} onClick={() => void retryStaging()}>{t('Retry failed files', '重试失败文件')}</button>}
@@ -470,6 +503,10 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
       {t('Stop after current item', '完成当前项后停止')}
     </button> : <>
       {unreviewed > 0 && <span className="muted" role="status">{t(`${unreviewed} selections still need preview`, `还有 ${unreviewed} 项需要预览`)}</span>}
+      {stageFailures.length > 0 && entries.length > 0 && <span className="muted">{t(
+        `${stageFailures.length} failed file(s) will not be imported until replaced or retried.`,
+        `${stageFailures.length} 个失败文件需要替换或重试后才能导入。`,
+      )}</span>}
       <button onClick={closeDialog}>{t('Close', '关闭')}</button>
       <button className="primary" onClick={() => void commit()} disabled={pending || !entries.length || unreviewed > 0 || entries.some(entry => entry.upload.format === 'xlsx' && !entry.sheets.length) || !preview || Boolean(previewError)}>
         <Check size={15}/> {t('Import', '导入')} {entries.length || ''}

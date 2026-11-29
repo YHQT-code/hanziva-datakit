@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (public preview)
 
 - Explain how to recover from SQLite WAL import rejection directly in the workbench, with bilingual snapshot instructions.
+- Replace a failed import file, including a rejected SQLite WAL file, without discarding other staged imports and settings.
+- Show partial batch import results and allow individual failed files to be skipped.
 - Align the locked package version with the release and check it in CI to keep locked workflows usable.
 
 ## 0.3.1 (public preview)

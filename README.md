@@ -14,14 +14,14 @@ For a SQLite database in WAL mode, first run `datakit snapshot-sqlite /path/to/s
 
 ### Install the public preview
 
-Download the wheel and its SHA-256 file from the [v0.3.1 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.1). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
+Download the wheel and its SHA-256 file from the [v0.3.2 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.2). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.1-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.3.2-py3-none-any.whl
 datakit serve
 ```
 
-Use `shasum -a 256 hanziva_datakit-0.3.1-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.1-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.1-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
+Use `shasum -a 256 hanziva_datakit-0.3.2-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.2-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.2-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
 
 Open the [local workbench](http://127.0.0.1:18765). Download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) into the same folder, then follow the [order walkthrough](docs/edge-case-walkthrough.md). For its CLI commands, open a terminal in that folder.
 
