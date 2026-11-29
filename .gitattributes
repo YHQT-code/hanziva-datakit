@@ -1,0 +1,4 @@
+examples/import_edge_cases.csv text eol=lf
+examples/import_edge_cases.pipeline.json text eol=lf
+src/datakit/example_data/import_edge_cases.csv text eol=lf
+src/datakit/example_data/import_edge_cases.pipeline.json text eol=lf

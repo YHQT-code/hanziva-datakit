@@ -2,6 +2,7 @@
 
 ## 0.3.4 (public preview)
 
+- Keep the bundled order examples byte-identical across operating systems.
 - Bundle the synthetic seven-order sample and pipeline in the workbench for offline use.
 - Review and load the seven-order pipeline directly in the workbench, with a warning about its fixed row positions.
 
