@@ -5,7 +5,7 @@ import { wrapDialogTab } from './dialogKeyboard'
 import { localizeError } from './errors'
 
 type Upload = {token: string; name: string; size: number; format: string; choices: string[]; encoding?: string; delimiter?: string}
-type Entry = {upload: Upload; selection: string; sheets: string[]; encoding: string; delimiter: string; infer_types: boolean; column_types: Record<string, Record<string, string>>; json_text_columns: string[]}
+type Entry = {upload: Upload; selection: string; sheets: string[]; encoding: string; delimiter: string; infer_types: boolean; column_types: Record<string, Record<string, string>>; json_text_columns: string[]; sheetReviewRequired?: boolean; priorImportUncertain?: boolean}
 type ImportPreview = Page & {
   field_total: number; field_matches: number; field_offset: number; field_limit: number; next_field_offset: number | null
   flagged_fields: number; omitted_fields: number; row_preview_limited: boolean
@@ -19,22 +19,30 @@ type FieldView = {key: string; offset: number; search: string; flagged: boolean}
 const TYPE_OPTIONS = [['text', 'Text'], ['integer', 'Integer'], ['number', 'Number'], ['decimal', 'Exact decimal'], ['boolean', 'Boolean'], ['date', 'Date'], ['datetime', 'Date and time']]
 type SheetCommit = {datasets: Dataset[]; failures: {selection: string; error: string}[]}
 type ImportProgress = {current: string; completed: number; total: number; imported: number}
-type Draft = {version: 1; entries: Entry[]; reviewed: Record<string, string>}
+type Unstaged = {name: string; reviewSheets?: boolean; wasExpired?: boolean}
+type Draft = {version: 1; entries: Entry[]; reviewed: Record<string, string>; unstaged?: (string | Unstaged)[]}
+type StageFailure = Unstaged & {file?: File; error: string}
 type UploadStatus = {staged: boolean; file_committed: boolean; sheets_committed: string[]; datasets: Dataset[]}
 type Props = {files: File[]; lang: Lang; onDone: (items: Dataset[]) => void; onClose: () => void}
 const DRAFT_KEY = 'datakit.import-draft'
 const SQLITE_WAL_ERROR = 'SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.'
+const IMPORT_EXPIRED = 'The import preview expired. Select the file again.'
+
+function importExpired(message: string) {
+  return message.includes(IMPORT_EXPIRED) || message.includes(localizeError(IMPORT_EXPIRED, 'zh'))
+}
 
 export function readImportDraft(): Draft | undefined {
   try {
     const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? 'null') as Draft | null
-    if (draft?.version === 1 && Array.isArray(draft.entries) && draft.entries.length) return draft
+    if (draft?.version === 1 && Array.isArray(draft.entries) && (draft.entries.length ||
+      Array.isArray(draft.unstaged) && draft.unstaged.some(item => typeof item === 'string' || typeof item?.name === 'string'))) return draft
   } catch { /* Session storage is optional. */ }
 }
 
-function saveDraft(entries: Entry[], reviewed: Record<string, string>) {
+function saveDraft(entries: Entry[], reviewed: Record<string, string>, unstaged: (string | Unstaged)[] = []) {
   try {
-    if (entries.length) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({version: 1, entries, reviewed}))
+    if (entries.length || unstaged.length) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({version: 1, entries, reviewed, unstaged}))
     else sessionStorage.removeItem(DRAFT_KEY)
   } catch { /* Session storage is optional. */ }
 }
@@ -44,11 +52,13 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
   const [draft] = useState(() => files.length === 0 ? readImportDraft() : undefined)
   const [restored, setRestored] = useState(!draft)
   const [restoreError, setRestoreError] = useState('')
+  const [retryLiveRecovery, setRetryLiveRecovery] = useState(false)
   const [recovery, setRecovery] = useState<{finished: number; unavailable: number}>()
   const [entries, setEntries] = useState<Entry[]>([])
   const [active, setActive] = useState(0)
   const [errors, setErrors] = useState<string[]>([])
-  const [stageFailures, setStageFailures] = useState<{file: File; error: string}[]>([])
+  const [stageFailures, setStageFailures] = useState<StageFailure[]>([])
+  const [unprocessed, setUnprocessed] = useState(() => draft ? [] : files.map(file => file.name))
   const [previewError, setPreviewError] = useState('')
   const [jsonField, setJsonField] = useState('')
   const [pending, setPending] = useState(true)
@@ -85,13 +95,12 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
   const preview = previousEntry === item && previewResult?.view === query ? scope : undefined
 
   useEffect(() => { dialog.current?.showModal() }, [])
-  useEffect(() => { if (restored) saveDraft(entries, reviewed) }, [restored, entries, reviewed])
+  useEffect(() => { if (restored) saveDraft(entries, reviewed, [...stageFailures.map(({name, reviewSheets, wasExpired}) => ({name, reviewSheets, wasExpired})), ...unprocessed]) }, [restored, entries, reviewed, stageFailures, unprocessed])
   useEffect(() => {
     mounted.current = true
     let cancelled = false
     async function stage() {
       const staged: Entry[] = []
-      const failures: {file: File; error: string}[] = []
       for (const file of files) {
         if (cancelled) return
         try {
@@ -105,10 +114,13 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
           tokens.current.add(upload.token)
           staged.push({upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []})
           setEntries([...staged])
-        } catch (error) { failures.push({file, error: (error as Error).message}) }
+        } catch (error) {
+          if (cancelled) return
+          setStageFailures(current => [...current, {name: file.name, file, error: (error as Error).message}])
+        }
+        setUnprocessed(current => current.slice(1))
       }
       setEntries(staged)
-      setStageFailures(failures)
       setPending(false)
     }
     if (draft) void recoverDraft()
@@ -119,19 +131,21 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
     }
   }, [files])
 
-  async function recoverDraft() {
-    if (!draft) return
+  async function recoverDraft(snapshot = draft, live = false) {
+    if (!snapshot) return
+    setRetryLiveRecovery(live)
     setPending(true)
     setRestoreError('')
     try {
-      const status = await request<Record<string, UploadStatus>>('/uploads/status', {
-        tokens: draft.entries.map(entry => entry.upload.token),
-      })
+      const status = snapshot.entries.length ? await request<Record<string, UploadStatus>>('/uploads/status', {
+        tokens: snapshot.entries.map(entry => entry.upload.token),
+      }) : {}
       if (!mounted.current) return
       let finished = 0
       let unavailable = 0
       const remaining: Entry[] = []
-      for (const entry of draft.entries) {
+      const expired: StageFailure[] = []
+      for (const entry of snapshot.entries) {
         const result = status[entry.upload.token]
         if (entry.upload.format !== 'xlsx') {
           if (result.file_committed) {
@@ -139,27 +153,41 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
             if (result.staged) void request('/uploads/' + entry.upload.token, undefined, 'DELETE').catch(() => {})
           }
           else if (result.staged) remaining.push(entry)
-          else unavailable++
+          else { unavailable++; expired.push({name: entry.upload.name, wasExpired: true, error: 'The staged file expired. Check your workspace in another tab for an earlier import, then select the file again and review its settings.'}) }
           continue
         }
         const committed = new Set(result.sheets_committed)
         const sheets = entry.sheets.filter(sheet => !committed.has(sheet))
+        const awaitingSelection = entry.sheets.length === 0
+        const choices = entry.upload.choices.filter(sheet => !committed.has(sheet))
         finished += entry.sheets.length - sheets.length
-        if (result.staged && sheets.length) {
+        if (result.staged && (sheets.length || awaitingSelection)) {
           remaining.push({
             ...entry, sheets,
-            selection: sheets.includes(entry.selection) ? entry.selection : sheets[0],
-            upload: {...entry.upload, choices: entry.upload.choices.filter(sheet => !committed.has(sheet))},
+            selection: choices.includes(entry.selection) ? entry.selection : choices[0] ?? '',
+            upload: {...entry.upload, choices},
           })
         } else if (result.staged) {
           void request('/uploads/' + entry.upload.token, undefined, 'DELETE').catch(() => {})
         } else {
-          unavailable += sheets.length
+          unavailable += sheets.length || Number(awaitingSelection)
+          if (sheets.length || awaitingSelection) expired.push({name: entry.upload.name, reviewSheets: true, error: 'The staged workbook expired. Select it again and choose the worksheets still needed after checking your workspace.'})
         }
       }
       tokens.current = new Set(remaining.map(entry => entry.upload.token))
       setEntries(remaining)
+      setActive(0)
+      const unstaged = (Array.isArray(snapshot.unstaged) ? snapshot.unstaged : []).flatMap<Unstaged>(item => {
+        if (typeof item === 'string') return [{name: item}]
+        return item && typeof item.name === 'string' ? [{name: item.name, reviewSheets: item.reviewSheets === true, wasExpired: item.wasExpired === true}] : []
+      })
+      setStageFailures([...expired, ...(live ? stageFailures : unstaged.map(item => ({...item, error: item.reviewSheets
+        ? 'The staged workbook expired. Select it again and choose the worksheets still needed after checking your workspace.'
+        : item.wasExpired ? 'The staged file expired. Check your workspace in another tab for an earlier import, then select the file again and review its settings.'
+        : 'Select this file again after reloading.'})))])
       setRecovery({finished, unavailable})
+      setPreviewError('')
+      setErrors([])
       setRestored(true)
       onDone(Object.values(status).flatMap(result => result.datasets))
     } catch (error) {
@@ -179,34 +207,42 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
 
   async function retryStaging() {
     setPending(true)
-    const failures: {file: File; error: string}[] = []
-    for (const {file} of stageFailures) {
+    for (const failure of stageFailures) {
+      const {file} = failure
+      if (!file) continue
       try {
         const form = new FormData()
         form.set('file', file)
         const upload = await request<Upload>('/uploads', form)
         if (!mounted.current) { void request('/uploads/' + upload.token, undefined, 'DELETE').catch(() => {}); return }
         tokens.current.add(upload.token)
-        setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []}])
-      } catch (error) { failures.push({file, error: (error as Error).message}) }
+        setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' && !failure.reviewSheets ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: [], sheetReviewRequired: failure.reviewSheets, priorImportUncertain: failure.wasExpired}])
+        setStageFailures(current => current.filter(item => item !== failure))
+      } catch (error) {
+        if (mounted.current) setStageFailures(current => current.map(item => item === failure ? {...item, file, error: (error as Error).message} : item))
+      }
     }
     if (!mounted.current) return
-    setStageFailures(failures)
     setPending(false)
   }
 
   async function replaceFailed(index: number, file: File) {
     setPending(true)
     try {
+      const failure = stageFailures[index]
       const form = new FormData()
       form.set('file', file)
       const upload = await request<Upload>('/uploads', form)
       if (!mounted.current) { void request('/uploads/' + upload.token, undefined, 'DELETE').catch(() => {}); return }
+      if (failure.reviewSheets && upload.format !== 'xlsx') {
+        void request('/uploads/' + upload.token, undefined, 'DELETE').catch(() => {})
+        throw new Error('Choose an Excel workbook for this expired import.')
+      }
       tokens.current.add(upload.token)
-      setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []}])
+      setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' && !failure.reviewSheets ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: [], sheetReviewRequired: failure.reviewSheets, priorImportUncertain: failure.wasExpired}])
       setStageFailures(current => current.filter((_, position) => position !== index))
     } catch (error) {
-      if (mounted.current) setStageFailures(current => current.map((failure, position) => position === index ? {file, error: (error as Error).message} : failure))
+      if (mounted.current) setStageFailures(current => current.map((failure, position) => position === index ? {...failure, file: failure.reviewSheets ? undefined : file, error: (error as Error).message} : failure))
     } finally {
       if (mounted.current) setPending(false)
     }
@@ -364,15 +400,15 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
         `上次导入：已添加 ${lastImport.imported} 个数据集，${lastImport.failed} 项在提交时失败。未暂存文件和未解决的失败项保留在下方。`,
       )}</p>}
       {pending && <p className="inline-status" role="status"><LoaderCircle className="spin" size={16}/>{draft && !restored ? t('Recovering import…', '正在恢复导入…') : t('Reading files…', '正在读取文件…')}</p>}
-      {restoreError && <div className="error-banner" role="alert">{restoreError} <button onClick={() => void recoverDraft()}>{t('Retry recovery', '重试恢复')}</button></div>}
+      {restoreError && <div className="error-banner" role="alert">{restoreError} <button disabled={pending || loading} onClick={() => void (retryLiveRecovery ? recoverDraft({version: 1, entries, reviewed}, true) : recoverDraft())}>{t('Retry recovery', '重试恢复')}</button></div>}
       {recovery && <p role="status">{t(
-        `Import recovered. Previously committed items ${recovery.finished}. Unavailable items ${recovery.unavailable}.`,
-        `导入已恢复。此前已提交 ${recovery.finished} 项，有 ${recovery.unavailable} 项无法恢复。`,
+        `Import recovered. Available commit receipts ${recovery.finished}. Newly detected expired staged items ${recovery.unavailable}. Expired receipts cannot confirm whether an earlier import succeeded.`,
+        `导入已恢复。找到 ${recovery.finished} 项可用的提交回执，本次发现 ${recovery.unavailable} 项暂存内容已失效。回执过期后无法据此确认此前是否已导入。`,
       )} {recovery.unavailable > 0 && t('Select the original files again for unavailable items.', '请重新选择无法恢复的原文件。')}</p>}
       {(errors.length > 0 || stageFailures.length > 0) && <div role="alert">
         {errors.map(error => <div className="error-banner" key={error}>{error}</div>)}
-        {stageFailures.map(({file, error}, index) => <div className="error-banner" key={index}>
-          <div>{file.name} — {localizeError(error, lang)}</div>
+        {stageFailures.map(({name, error}, index) => <div className="error-banner" key={index}>
+          <div>{name} — {localizeError(error, lang)}</div>
           {(error === SQLITE_WAL_ERROR || error === localizeError(SQLITE_WAL_ERROR, 'zh')) && <div>
             <p>{t('On the original computer, keep the database and its required WAL file together. Open a terminal and run the following command, replacing the source path with the original database path:', '在保存原始数据库的电脑上，保留数据库及其所需 WAL 文件。在终端运行以下命令，并将源路径替换成原数据库路径：')}</p>
             <code>datakit snapshot-sqlite "path/to/source.db" --output "snapshot.sqlite"</code>
@@ -386,12 +422,14 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
             }}/>
           </label>
           <button type="button" disabled={pending || loading} onClick={() => setStageFailures(current => current.filter((_, position) => position !== index))}
-            aria-label={t(`Skip ${file.name}`, `跳过 ${file.name}`)}>{t('Skip this file', '跳过此文件')}</button>
+            aria-label={t(`Skip ${name}`, `跳过 ${name}`)}>{t('Skip this file', '跳过此文件')}</button>
         </div>)}
       </div>}
-      {stageFailures.length > 0 && <button disabled={pending || loading} onClick={() => void retryStaging()}>{t('Retry failed files', '重试失败文件')}</button>}
+      {errors.some(importExpired) && entries.length > 0 && <button disabled={pending || loading} onClick={() => void recoverDraft({version: 1, entries, reviewed}, true)}>{t('Check import status and recover', '核对导入状态并恢复')}</button>}
+      {stageFailures.some(item => item.file) && <button disabled={pending || loading} onClick={() => void retryStaging()}>{t('Retry failed files', '重试失败文件')}</button>}
       {entries.length > 0 && !loading && !pending && <>
         <div className="import-tabs">{entries.map(({upload}, index) => <button className={active === index ? 'selected' : ''} key={upload.token} onClick={() => setActive(index)}><FileSpreadsheet size={15}/>{upload.name}</button>)}</div>
+        {item?.priorImportUncertain && <p role="status">{t('This file was reselected after staging expired. Check the workspace in another tab for an earlier import before continuing; the original import settings must be reviewed again.', '此文件因暂存失效而重新选择。继续前请在另一标签页检查工作区是否已有先前导入；原导入设置需要重新核对。')}</p>}
         {item && <div className="form-row">
           {item.upload.choices.length > 0 && <label>{t('Preview sheet or table', '预览工作表或表')}<select value={item.selection} onChange={e => update('selection', e.target.value)}>{item.upload.choices.map(choice => <option key={choice}>{choice}</option>)}</select></label>}
           {item.upload.encoding && <label>{t('Encoding', '编码')}<input value={item.encoding} onChange={e => update('encoding', e.target.value)} /></label>}
@@ -401,8 +439,9 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
             onChange={event => setEntries(current => current.map((entry, index) => index === active ? {...entry, infer_types: event.target.checked} : entry))}/>
             {t('Detect field types', '识别字段类型')}</label>}
         </div>}
-        {item?.upload.format === 'xlsx' && <div className="import-sheet-list"><strong>{t('Worksheets to import', '要导入的工作表')}</strong>{item.upload.choices.map(sheet => <label key={sheet}><input type="checkbox" checked={item.sheets.includes(sheet)} onChange={event => setEntries(current => current.map((entry, index) => index === active ? {...entry, sheets: event.target.checked ? [...entry.sheets, sheet] : entry.sheets.filter(name => name !== sheet)} : entry))}/><span>{sheet} · {isReviewed(item, sheet) ? t('Previewed', '已预览') : t('Not previewed', '未预览')}</span></label>)}<p className="muted">{t('Select each chosen sheet above to preview it. Successful sheets remain imported if another sheet fails.', '请在上方选择并预览每张勾选的表；部分工作表失败时，成功项会保留。')}</p></div>}
+        {item?.upload.format === 'xlsx' && <div className="import-sheet-list"><strong>{t('Worksheets to import', '要导入的工作表')}</strong>{item.sheetReviewRequired && <p role="status">{t('This workbook was reselected after staging expired. No sheets are selected automatically. Open the workspace in another browser tab to check what is already imported, then choose and preview only the sheets still needed.', '此工作簿因暂存失效而重新选择，系统不会自动勾选工作表。可在另一个浏览器标签页打开工作区，核对已导入内容后，只勾选并预览仍需要的工作表。')}</p>}{item.upload.choices.map(sheet => <label key={sheet}><input type="checkbox" checked={item.sheets.includes(sheet)} onChange={event => setEntries(current => current.map((entry, index) => index === active ? {...entry, sheets: event.target.checked ? [...entry.sheets, sheet] : entry.sheets.filter(name => name !== sheet)} : entry))}/><span>{sheet} · {isReviewed(item, sheet) ? t('Previewed', '已预览') : t('Not previewed', '未预览')}</span></label>)}<p className="muted">{t('Select each chosen sheet above to preview it. Successful sheets remain imported if another sheet fails.', '请在上方选择并预览每张勾选的表；部分工作表失败时，成功项会保留。')}</p></div>}
         {previewError && <div className="error-banner" role="alert">{localizeError(previewError, lang)}</div>}
+        {previewError && importExpired(previewError) && <button disabled={pending || loading} onClick={() => void recoverDraft({version: 1, entries, reviewed}, true)}>{t('Check import status and recover', '核对导入状态并恢复')}</button>}
         {previewError && item && ['json', 'jsonl'].includes(item.upload.format) && <div className="import-text-fields">
           <p>{t('If a field prevents JSON type inference, enter its exact name to preserve it as JSON text and retry the preview.', '如果某个字段导致 JSON 类型推断失败，可输入准确字段名，将其保留为 JSON 文本并重新预览。')}</p>
           <label>{t('Field name', '字段名')} <input value={jsonField} onChange={event => setJsonField(event.target.value)} /></label>

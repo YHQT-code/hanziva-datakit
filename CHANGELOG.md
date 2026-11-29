@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 (public preview)
+
+- Retain unstaged file names across a page reload so interrupted or failed batch inputs can be reselected.
+- Show expired staged files for reselection; require an explicit worksheet choice for an expired workbook to reduce accidental duplicate imports.
+- Recover expired imports directly from the current dialog after checking committed items, without discarding other staged work.
+- Keep a staged workbook available after a reload even when no worksheets are selected yet.
+
 ## 0.3.2 (public preview)
 
 - Explain how to recover from SQLite WAL import rejection directly in the workbench, with bilingual snapshot instructions.
