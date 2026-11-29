@@ -10,7 +10,7 @@ This guide describes the behavior implemented by DataKit 0.2.0. The package requ
 | JSON | Yes | Yes | DataKit reads and writes row-oriented JSON arrays. Nested values are retained where supported by Polars. Decimal and binary exports use text representations; non-finite numbers become null. An empty dataset cannot carry its field schema in an empty JSON array. |
 | JSON Lines | Yes | Yes | One object per line. Nested values are retained where supported. Decimal and binary exports use text representations; non-finite numbers become null. |
 | Parquet | Yes | Yes | Preferred for preserving column types and nested values between DataKit operations. |
-| SQLite | Yes, read-only | No | Import selects one ordinary table. DataKit opens the source read-only and does not execute user-supplied SQL against it. |
+| SQLite | Yes, read-only | No | Import selects one ordinary table. DataKit opens the source read-only and does not execute user-supplied SQL against it. WAL-mode databases require a standalone snapshot first, because uploading only the main file can omit committed rows. |
 
 ## Import type locks
 
@@ -66,7 +66,7 @@ SQL CSV downloads distinguish null (unquoted empty field) from an empty string (
 | JSON | 支持 | 支持 | 读取和写入以记录数组表示的数据。Polars 支持的嵌套值会保留。Decimal 和二进制导出为文本表示；非有限数字写为 null。空数组无法保留字段 schema。 |
 | JSON Lines | 支持 | 支持 | 每行一个 JSON 对象。Polars 支持的嵌套值会保留。Decimal 和二进制导出为文本表示；非有限数字写为 null。 |
 | Parquet | 支持 | 支持 | 推荐用于保留字段类型和嵌套值。 |
-| SQLite | 支持，只读 | 不支持 | 选择普通数据表导入。DataKit 以只读方式打开来源，不执行用户提供的 SQL。 |
+| SQLite | 支持，只读 | 不支持 | 选择普通数据表导入。DataKit 以只读方式打开来源，不执行用户提供的 SQL。WAL 模式需先生成独立快照，因为单独上传主文件可能遗漏已提交的记录。 |
 
 ### 导入字段类型锁定
 

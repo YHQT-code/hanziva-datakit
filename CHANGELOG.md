@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (public preview)
+
+- Reject SQLite WAL-mode files during import rather than silently omitting committed rows. Create an independent local snapshot with `datakit snapshot-sqlite` before importing.
+
 ## 0.3.0 (public preview candidate)
 
 This candidate has not yet completed independent user or actual screen-reader trials. Comparison export reproduction requires original imported files with recorded provenance and the same DataKit version; derived snapshots and older receipts may not be reproducible.

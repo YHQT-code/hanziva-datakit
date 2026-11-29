@@ -4,6 +4,8 @@
 
 HANZIVA DataKit is an open-source, local-first data workbench for browsing, cleaning, validating, comparing, and visualizing tabular files. It runs on your computer with no account, API key, or telemetry.
 
+For a SQLite database in WAL mode, first run `datakit snapshot-sqlite /path/to/source.db --output snapshot.sqlite` on the computer holding the original database and its WAL files, then import `snapshot.sqlite`. Copying only the main database file can omit committed rows. The source application must provide an accessible, consistent database and any required WAL files; a snapshot cannot recover files that are already missing. Use a new output path.
+
 ![Data browser with a retail dataset and its field inspector](output/playwright/datakit-workbench.png)
 
 ![Six-second workbench tour: browse the sample, inspect analysis, page through frequency results, and reach JSON export](output/playwright/datakit-workbench-tour.gif)
@@ -12,14 +14,14 @@ HANZIVA DataKit is an open-source, local-first data workbench for browsing, clea
 
 ### Install the public preview
 
-Download the wheel and its SHA-256 file from the [v0.3.0 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.0). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
+Download the wheel and its SHA-256 file from the [v0.3.1 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.1). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.0-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.3.1-py3-none-any.whl
 datakit serve
 ```
 
-Use `shasum -a 256 hanziva_datakit-0.3.0-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.0-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.0-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
+Use `shasum -a 256 hanziva_datakit-0.3.1-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.1-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.1-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
 
 Open the [local workbench](http://127.0.0.1:18765). Download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) into the same folder, then follow the [order walkthrough](docs/edge-case-walkthrough.md). For its CLI commands, open a terminal in that folder.
 

@@ -22,6 +22,37 @@ from datakit.store import Workspace, page
 CSV = b"id;city;quantity\n1; Paris ;4\n2;Lyon;\n3;Paris;9\n"
 
 
+def test_sqlite_wal_import_requires_standalone_snapshot(tmp_path):
+    source = tmp_path / 'orders.db'
+    with sqlite3.connect(source) as db:
+        assert db.execute('PRAGMA journal_mode=WAL').fetchone()[0] == 'wal'
+        db.execute('CREATE TABLE orders (id INTEGER)')
+        db.commit()
+        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        db.execute('INSERT INTO orders VALUES (42)')
+        db.commit()
+        # The main file alone is a valid database but silently lacks the WAL row.
+        copied = tmp_path / 'uploaded.db'
+        copied.write_bytes(source.read_bytes())
+        with pytest.raises(ValueError, match='snapshot-sqlite'):
+            read_file(copied, selection='orders')
+        with pytest.raises(ValueError, match='snapshot-sqlite'):
+            read_file(source, selection='orders')
+        output = tmp_path / 'snapshot.sqlite'
+        result = CliRunner().invoke(app, ['snapshot-sqlite', str(source), '--output', str(output)])
+        assert result.exit_code == 0, result.output
+        assert read_file(output, selection='orders').to_dicts() == [{'id': 42}]
+        with TestClient(create_app(tmp_path / 'workspace')) as client:
+            rejected = client.post('/api/uploads', files={'file': ('orders.db', copied.read_bytes())})
+            assert rejected.status_code == 400 and 'snapshot-sqlite' in rejected.text
+            accepted = client.post('/api/uploads', files={'file': ('snapshot.sqlite', output.read_bytes())})
+            assert accepted.status_code == 200 and 'orders' in accepted.text
+        assert db.execute('SELECT id FROM orders').fetchall() == [(42,)]
+        original = output.read_bytes()
+        result = CliRunner().invoke(app, ['snapshot-sqlite', str(source), '--output', str(output)])
+        assert result.exit_code != 0 and output.read_bytes() == original
+
+
 def test_cancelled_sql_handler_retains_capacity_until_worker_stops():
     import asyncio
     from threading import BoundedSemaphore, Event

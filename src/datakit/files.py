@@ -153,6 +153,12 @@ def _text_options(path: Path, file_format: str, encoding: str | None, delimiter:
 
 
 def _sqlite(path: Path) -> sqlite3.Connection:
+    # A browser upload contains only the selected file. WAL-mode databases can
+    # have committed rows in a separate -wal file, invisible in that upload.
+    with path.open('rb') as source:
+        header = source.read(20)
+    if header[:16] == b'SQLite format 3\x00' and len(header) >= 20 and 2 in header[18:20]:
+        raise ValueError('SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.')
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         connection.execute("PRAGMA query_only = ON")
@@ -161,6 +167,23 @@ def _sqlite(path: Path) -> sqlite3.Connection:
         connection.close()
         raise
     return connection
+
+
+def snapshot_sqlite(source: Path, output: Path) -> None:
+    """Back up a local SQLite database, including committed WAL content, to a standalone file."""
+    created = False
+    try:
+        with output.open('xb'):
+            created = True
+        with closing(sqlite3.connect(f'{source.resolve().as_uri()}?mode=ro', uri=True)) as original:
+            with closing(sqlite3.connect(output)) as target:
+                original.backup(target)
+                if target.execute('PRAGMA journal_mode=DELETE').fetchone()[0].lower() != 'delete':
+                    raise ValueError('Could not make the SQLite snapshot standalone.')
+    except BaseException:
+        if created:
+            output.unlink(missing_ok=True)
+        raise
 
 
 def _tables(connection: sqlite3.Connection) -> list[str]:

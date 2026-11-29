@@ -6,20 +6,22 @@
 
 HANZIVA DataKit 是本地优先的开源数据工作台。可用浏览器、命令行或 Python SDK 查看、清洗、验证、分析和对比表格。数据在本机处理，无需账户、API Key 或模型。
 
+如果 SQLite 数据库处于 WAL 模式，请在保存原数据库及其 WAL 文件的电脑上先运行 `datakit snapshot-sqlite /原路径/source.db --output snapshot.sqlite`，再导入生成的 `snapshot.sqlite`。单独复制数据库主文件可能遗漏已提交记录。原应用需提供可访问且一致的数据库及所需 WAL 文件；已经丢失的文件无法通过快照找回。输出路径必须是新文件。
+
 ![零售示例数据及字段检查器](output/playwright/datakit-workbench.png)
 
 ## 安装与启动
 
 ### 安装公开预览版
 
-从 [v0.3.0 发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.0) 下载 Wheel 和同名 SHA-256 文件。使用 Python 3.11 或 3.12，在下载目录核对校验值后安装：
+从 [v0.3.1 发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.1) 下载 Wheel 和同名 SHA-256 文件。使用 Python 3.11 或 3.12，在下载目录核对校验值后安装：
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.0-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.3.1-py3-none-any.whl
 datakit serve
 ```
 
-macOS 可用 `shasum -a 256 hanziva_datakit-0.3.0-py3-none-any.whl`，Linux 可用 `sha256sum hanziva_datakit-0.3.0-py3-none-any.whl`，Windows PowerShell 可用 `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.0-py3-none-any.whl`。将计算结果与下载的校验文件比较。首次安装可能需要联网下载依赖。
+macOS 可用 `shasum -a 256 hanziva_datakit-0.3.1-py3-none-any.whl`，Linux 可用 `sha256sum hanziva_datakit-0.3.1-py3-none-any.whl`，Windows PowerShell 可用 `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.1-py3-none-any.whl`。将计算结果与下载的校验文件比较。首次安装可能需要联网下载依赖。
 
 打开 [本地工作台](http://127.0.0.1:18765)。将 [七行订单 CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) 和 [流水线 JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) 下载到同一文件夹，按照[订单教程](docs/edge-case-walkthrough.md)操作。使用教程中的命令行时，请在该文件夹打开终端。Windows 也可将上述命令中的 `python` 换成 `py`。
 

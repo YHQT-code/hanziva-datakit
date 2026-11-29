@@ -24,7 +24,7 @@ from .cleaning import transform
 from .comparison_receipt import comparison_receipt_expectations, summarize_comparison_changes, verify_comparison_export
 from .delivery import capture_input, json_digest, pipeline_identity, verify_delivery, write_delivery
 from .errors import PipelineInputError, error_code, error_message
-from .files import _format, export_file, quality_source_locations, read_file
+from .files import _format, export_file, quality_source_locations, read_file, snapshot_sqlite
 from .pipeline import run_pipeline
 from .store import Workspace
 
@@ -476,6 +476,14 @@ def run(pipeline: Input, source: Annotated[Path | None, typer.Option("--input", 
     else:
         details["preview"] = sample(result, limit=8)['rows']
     emit(details)
+
+
+@app.command('snapshot-sqlite')
+@action
+def snapshot_sqlite_file(source: Input, output: Annotated[Path, typer.Option('--output', '-o')]):
+    """Create a standalone SQLite snapshot, including committed WAL data."""
+    snapshot_sqlite(source, output)
+    emit({'output': str(output)})
 
 
 @app.command('verify-delivery')

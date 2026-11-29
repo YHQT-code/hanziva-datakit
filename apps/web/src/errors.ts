@@ -143,6 +143,7 @@ const known: Record<string, string> = {
   'XLSX expanded size exceeds 1 GiB. Split the workbook and retry.': 'XLSX 解压后超过 1 GiB，请拆分工作簿后重试。',
   'An XLSX component exceeds 512 MiB. Split the workbook and retry.': 'XLSX 内部文件超过 512 MiB，请拆分工作簿后重试。',
   'Encrypted XLSX files are not supported.': '暂不支持加密的 XLSX 文件。',
+  'SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.': 'SQLite WAL 模式文件可能遗漏已提交的数据。请先用 datakit snapshot-sqlite 创建独立快照，再导入快照。',
   'XLSX XML declarations with DTDs or entities are not supported.': '暂不支持包含 DTD 或实体声明的 XLSX 文件。',
   'The XLSX file is not a valid workbook archive.': 'XLSX 文件不是有效的工作簿压缩包。',
   'A JSON record exceeds the 16 million character inspection limit. Split the record and retry.': '单条 JSON 记录超过 1600 万字符的检查上限，请拆分后重试。',
