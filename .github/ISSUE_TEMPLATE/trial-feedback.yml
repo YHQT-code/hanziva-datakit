@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use the seven-order walkthrough linked from your [DataKit release](https://github.com/YHQT-code/hanziva-datakit/releases).
-        请使用你安装版本发行页上的七行订单教程。
+        Use the [seven-order walkthrough](https://github.com/YHQT-code/hanziva-datakit/blob/main/docs/edge-case-walkthrough.md), or open the same guide from your installed [release tag](https://github.com/YHQT-code/hanziva-datakit/releases).
+        请使用[七行订单教程](https://github.com/YHQT-code/hanziva-datakit/blob/main/docs/edge-case-walkthrough.md)，或查看与你安装版本对应的[发行标签](https://github.com/YHQT-code/hanziva-datakit/releases)中的教程。
         This report is public. Share synthetic examples and remove private paths and credentials from logs.
         反馈会公开，请使用合成数据并移除私有路径和凭据。安全问题请使用[私密报告入口](https://github.com/YHQT-code/hanziva-datakit/security/advisories/new)。
   - type: input

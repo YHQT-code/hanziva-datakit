@@ -38,7 +38,7 @@ datakit serve
 
 Open [the local workbench](http://127.0.0.1:18765). The first visit loads a synthetic retail sample. Use **Import data** or drop files onto the window. Use `--port 18766` if the default port is in use, or `--workspace PATH` to select the storage directory.
 
-For an isolated Python environment, substitute `uv sync` and `uv run datakit serve`. To build an installable wheel with bundled frontend assets, build the web app first and run `uv build --wheel`. Docker users can run `docker compose up --build` and open the same loopback address. The [v0.3.0 public preview](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.0) includes a wheel and SHA-256 checksum. Its [release verification](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46277542058) covered Python 3.11 and 3.12 on Ubuntu, macOS and Windows. Independent user and screen reader trials remain outstanding.
+For an isolated Python environment, substitute `uv sync` and `uv run datakit serve`. To build an installable wheel with bundled frontend assets, build the web app first and run `uv build --wheel`. Docker users can run `docker compose up --build` and open the same loopback address. The [v0.3.3 public preview](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.3) includes a wheel and SHA-256 checksum. Its [release verification](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46297174901) covered Python 3.11 and 3.12 on Ubuntu, macOS and Windows. Independent user and screen reader trials remain outstanding.
 
 ## Workflows
 

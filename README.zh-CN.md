@@ -138,7 +138,7 @@ datakit schema
 
 `datakit run --output PATH` 可指定导出位置，同时保留模板的导出设置。相对路径以当前目录为准。[导入与流水线示例](docs/edge-case-walkthrough.md)列出了工作台和 CLI 的预期结果。
 
-格式差异、安装升级与故障诊断见[兼容与支持指南](docs/format-compatibility.md)和[安装排障指南](docs/troubleshooting.md)。`v0.3.0` 公开预览提供 Wheel 与 SHA-256 校验文件，发行验收覆盖 Ubuntu、macOS 和 Windows 上的 Python 3.11 与 3.12。独立用户试用与读屏实际朗读仍待验收。[公开预览发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.0) · [发行验收记录](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46277542058)
+格式差异、安装升级与故障诊断见[兼容与支持指南](docs/format-compatibility.md)和[安装排障指南](docs/troubleshooting.md)。`v0.3.3` 公开预览提供 Wheel 与 SHA-256 校验文件，发行验收覆盖 Ubuntu、macOS 和 Windows 上的 Python 3.11 与 3.12。独立用户试用与读屏实际朗读仍待验收。[公开预览发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.3) · [发行验收记录](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46297174901)
 
 流水线 v1 JSON Schema 可通过 `datakit schema`、工作台“下载规范”或 `GET /api/pipeline/schema` 获取。其余命令、退出状态码与 SDK 示例见 [英文文档](README.md)。
 
