@@ -12,8 +12,8 @@
     }
   },
   "steps": [
-    {"op": "edit", "column": "amount", "row": 2, "value": "0.25"},
-    {"op": "edit", "column": "event_date", "row": 2, "value": "2026-11-03"}
+    {"op": "edit_by_key", "column": "amount", "match": {"order_id": "00125"}, "expected": null, "value": "0.25"},
+    {"op": "edit_by_key", "column": "event_date", "match": {"order_id": "00125"}, "expected": null, "value": "2026-11-03"}
   ],
   "rules": [
     {"type": "required", "column": "order_id"},
