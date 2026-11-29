@@ -287,11 +287,13 @@ briefForm.addEventListener('submit', event => {
   const data = new FormData(form);
   const service = form.elements.namedItem('service').selectedOptions[0].textContent;
   const caseName = `${briefCases.get(briefCase)} (#${briefCase})`;
-  const version = form.dataset.version;
+  const version = byId('case-version').textContent.trim();
+  const installedVersion = data.get('installed_version').trim();
   const fields = [
     ['服务类型', service],
     ['案例来源', caseName],
-    ['DataKit 版本', version],
+    ['案例适用的 DataKit 版本', version],
+    ['已安装的 DataKit 版本', installedVersion],
     ['任务与预期结果', data.get('task')],
     ['文件格式', data.get('format')],
     ['每批数据量', data.get('volume')],
@@ -304,7 +306,8 @@ briefForm.addEventListener('submit', event => {
     .map(([label, value]) => `${label}\n${value.trim()}`).join('\n\n');
   const contents = `HANZIVA Labs 技术需求简报\n\n${populated}\n`;
   if (event.submitter === briefCompose && contact) {
-    const attachmentNote = `案例来源\n${caseName}\n\nDataKit 版本\n${version}\n\n详细需求见附件 ${briefFilename}。\n`;
+    const installed = installedVersion ? `\n\n已安装的 DataKit 版本\n${installedVersion}` : '';
+    const attachmentNote = `案例来源\n${caseName}\n\n案例适用的 DataKit 版本\n${version}${installed}\n\n详细需求见附件 ${briefFilename}。\n`;
     openBriefDraft(`HANZIVA Labs DataKit · ${service}`, contents, attachmentNote);
     return;
   }

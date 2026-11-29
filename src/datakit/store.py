@@ -30,7 +30,7 @@ WORKSPACE_SCHEMA_VERSION = 4
 _SNAPSHOT_FILENAME = re.compile(r"[0-9a-f]{32}-[0-9a-f]{32}\.parquet")
 _PARTIAL_SNAPSHOT_FILENAME = re.compile(r"\.[0-9a-f]{32}-[0-9a-f]{32}\.parquet\.partial")
 _CELL_COMPARABLE_OPERATIONS = frozenset({
-    "edit", "fill_missing", "cast", "date", "trim", "upper", "lower", "strip_special", "replace", "mask",
+    "edit", "edit_by_key", "fill_missing", "cast", "date", "trim", "upper", "lower", "strip_special", "replace", "mask",
 })
 
 
@@ -462,6 +462,20 @@ class Workspace:
             source = json.loads(version['step']).get('source') if version is not None else None
             return source if isinstance(source, dict) else None
 
+    def replay_history(self, identifier, revision, position=None):
+        """Read the steps for a pinned snapshot, including retired snapshot metadata."""
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            position = current['cursor'] if position is None else position
+            rows = db.execute("""
+                SELECT position, step FROM versions WHERE dataset=? AND position<=?
+                UNION ALL
+                SELECT position, step FROM retired_version_steps WHERE dataset=? AND position<=?
+                ORDER BY position
+            """, (identifier, position, identifier, position)).fetchall()
+        return rows if len(rows) == position + 1 else []
+
     def pipeline_output(self, identifier, task_id):
         """Return the immutable dataset version produced by one pipeline task."""
         with self.db() as db:
@@ -772,6 +786,31 @@ class Workspace:
                 return "unavailable", None
             return ("available", value) if len(value) == 1 else ("unavailable", None)
 
+    def source_cell_reference(self, identifier, revision, index, field):
+        """Find the original import when all intervening steps preserve row identity."""
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            if not 0 <= index < current['rows']:
+                raise ValueError("The row index is outside the dataset.")
+            if not any(column['name'] == field for column in json.loads(current['fields'])):
+                raise ValueError("Select existing fields for the row page.")
+            versions = db.execute("""
+                SELECT position,step FROM versions WHERE dataset=? AND position<=?
+                UNION ALL
+                SELECT position,step FROM retired_version_steps WHERE dataset=? AND position<=?
+                ORDER BY position
+            """, (identifier, current['cursor'], identifier, current['cursor'])).fetchall()
+            if len(versions) != current['cursor'] + 1 or any(row['position'] != position for position, row in enumerate(versions)):
+                return None
+            origin = json.loads(versions[0]['step']).get('source')
+            for version in versions[1:]:
+                step = json.loads(version['step'])
+                steps = step.get('steps') if step.get('op') == 'pipeline' else [step]
+                if not isinstance(steps, list) or any(item.get('op') not in _CELL_COMPARABLE_OPERATIONS for item in steps):
+                    return None
+            return {'source': origin, 'rows': current['rows']} if isinstance(origin, dict) else None
+
     def commit(self, identifier, revision, frame, step):
         obsolete = []
         created = None
@@ -909,7 +948,9 @@ class Workspace:
                 path = version['path']
                 available = path is not None and self._history_snapshot_available(path)
                 state = 'available' if available else 'removed' if path is None else 'unavailable'
-                steps.append(json.loads(version['step']) | {
+                step = json.loads(version['step'])
+                step.pop('_replay', None)
+                steps.append(step | {
                     'position': version['position'], 'snapshot_available': available, 'snapshot_state': state,
                 })
             return {'position': row['cursor'], 'revision': row['revision'], 'steps': steps}

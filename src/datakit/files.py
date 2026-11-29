@@ -26,6 +26,8 @@ import pyarrow as pa
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser
 from openpyxl.worksheet._writer import WorksheetWriter
 from openpyxl.writer.excel import ExcelWriter
 
@@ -338,6 +340,45 @@ def _from_rows(rows: Iterator[tuple[Any, ...]], columns: list[str], warnings: li
     return pl.DataFrame(series)
 
 
+class _WorksheetWithFormulaFlags(WorkSheetParser):
+    """Read cached values and record formula markers during the same XML pass."""
+
+    def parse_cell(self, element):
+        formula = element.find(FORMULA_TAG) is not None
+        return super().parse_cell(element) | {'formula': formula}
+
+
+def _xlsx_rows(sheet):
+    """Yield physical rows, including gaps, with values and flagged cells."""
+    with sheet._get_source() as source:
+        parser = _WorksheetWithFormulaFlags(source, sheet._shared_strings, data_only=True,
+                                           epoch=sheet.parent.epoch, date_formats=sheet.parent._date_formats,
+                                           timedelta_formats=sheet.parent._timedelta_formats)
+        next_row = 1
+        for row_number, cells in parser.parse():
+            if not 1 <= row_number <= _EXCEL_ROWS or row_number < next_row:
+                raise ValueError('XLSX contains invalid or out-of-order worksheet rows.')
+            while next_row < row_number:
+                yield next_row, (), []
+                next_row += 1
+            width = max((cell['column'] for cell in cells), default=0)
+            if width > _EXCEL_COLUMNS:
+                raise ValueError('XLSX sheet exceeds the supported column count.')
+            row = [None] * width
+            flagged = []
+            seen = set()
+            for cell in cells:
+                column = cell['column']
+                if cell['row'] != row_number or column < 1 or column in seen:
+                    raise ValueError('XLSX contains invalid or duplicate cell coordinates.')
+                seen.add(column)
+                row[column - 1] = cell['value']
+                if cell['formula'] or cell['data_type'] == 'e':
+                    flagged.append(cell)
+            yield row_number, tuple(row), flagged
+            next_row = row_number + 1
+
+
 def _read_xlsx(path: Path, selection: str | None, warnings: list[dict[str, Any]] | None = None,
                column_types: dict[str, str] | None = None) -> pl.DataFrame:
     _check_xlsx(path)
@@ -346,21 +387,58 @@ def _read_xlsx(path: Path, selection: str | None, warnings: list[dict[str, Any]]
         names = [sheet.title for sheet in workbook.worksheets]
         sheet = workbook[_choice(selection, names, "worksheet")]
         sheet.reset_dimensions()
-        rows = sheet.iter_rows(values_only=True)
-        header = next(rows, None)
-        if header is None:
+        rows = _xlsx_rows(sheet)
+        first = next(rows, None)
+        if first is None:
             return pl.DataFrame()
+        _, header, header_flags = first
+        formula_counts = {}
+        error_counts = {}
+        def count_flags(cells, row_number):
+            for cell in cells:
+                index = cell['column'] - 1
+                coordinate = f"{get_column_letter(cell['column'])}{row_number}"
+                if cell['formula']:
+                    detail = formula_counts.setdefault(index, {'count': 0, 'missing_cache_count': 0, 'examples': []})
+                    detail['count'] += 1
+                    missing = cell['value'] is None
+                    detail['missing_cache_count'] += int(missing)
+                    if len(detail['examples']) < 5:
+                        detail['examples'].append({'row': row_number, 'value': coordinate, 'missing_cache': missing})
+                if cell['data_type'] == 'e':
+                    detail = error_counts.setdefault(index, {'count': 0, 'examples': []})
+                    detail['count'] += 1
+                    if len(detail['examples']) < 5:
+                        value = str(cell['value'])
+                        detail['examples'].append({'row': row_number, 'value': coordinate,
+                                                   'error': value if len(value) <= 256 else value[:256] + '…'})
+        count_flags(header_flags, 1)
         width = len(header)
         if width > _EXCEL_COLUMNS:
             raise ValueError('XLSX sheet exceeds the supported column count.')
         values = []
-        for row in rows:
+        for row_number, row, flags in rows:
             width = max(width, len(row))
             if width > _EXCEL_COLUMNS or len(values) >= _EXCEL_ROWS - 1 or width * (len(values) + 1) > _XLSX_MAX_CELLS:
                 raise ValueError('XLSX sheet exceeds the 5 million cell import budget. Split the sheet and retry.')
             values.append(row)
+            count_flags(flags, row_number)
         columns = _column_names(header + (None,) * (width - len(header)))
         _header_warnings(header + (None,) * (width - len(header)), columns, warnings)
+        if formula_counts and warnings is None:
+            raise ValueError('Excel formulas use cached values. Supply a warnings list to inspect and accept them.')
+        for index, detail in formula_counts.items():
+            if index >= len(columns):
+                raise ValueError('Excel formula cells could not be aligned with the imported worksheet.')
+            warnings.append({'kind': 'xlsx_formula_cache', 'column': columns[index], 'types': [], **detail,
+                             'message': 'Formula cells use cached values; a missing or blank cache becomes null. DataKit does not recalculate formulas.'})
+        if error_counts and warnings is None:
+            raise ValueError('Excel error cells require review. Supply a warnings list to inspect and accept them.')
+        for index, detail in error_counts.items():
+            if index >= len(columns):
+                raise ValueError('Excel error cells could not be aligned with the imported worksheet.')
+            warnings.append({'kind': 'xlsx_error_cell', 'column': columns[index], 'types': [], **detail,
+                             'message': 'Excel error values are imported as text or may become null under a type lock.'})
         return _from_rows((row + (None,) * (width - len(row)) for row in values), columns, warnings,
                           xlsx_locks=column_types if isinstance(column_types, dict) else {})
     finally:
@@ -585,6 +663,34 @@ def quality_source_locations(path, source, frame, row_numbers, field=None):
     indices = {name: frame.columns.index(name) for name in names}
     spans = _csv_line_spans(path, encoding, delimiter, raw, indices, {row - 1 for row in row_numbers})
     return [{'row_number': index + 1, 'line_start': start, 'line_end': end} for index, (start, end) in spans.items()]
+
+
+def original_source_cell(path, source, frame, index, field):
+    """Read one parsed source cell and its verified physical location."""
+    if source['format'] == 'xlsx':
+        workbook = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+        try:
+            sheet = workbook[_choice(source.get('selection'), [item.title for item in workbook.worksheets], 'worksheet')]
+            sheet.reset_dimensions()
+            column = frame.columns.index(field) + 1
+            row = next(sheet.iter_rows(min_row=index + 2, max_row=index + 2, min_col=column, max_col=column, values_only=True), ())
+            if not row:
+                raise ValueError('The original worksheet row could not be located.')
+            return row[0], {'worksheet': sheet.title, 'worksheet_row': index + 2}
+        finally:
+            workbook.close()
+    encoding, delimiter = _text_options(path, source['format'], source.get('encoding'), source.get('delimiter'))
+    with _utf8_input(path, encoding, accept_bom=True) as utf8:
+        raw = _read_delimited(utf8, delimiter, False, header=_delimited_header(utf8, delimiter), fields=[field])
+    if frame.estimated_size() + raw.estimated_size() > MAX_PROCESSING_BYTES:
+        raise ProcessingLimit('Source cell verification exceeds the processing size limit.')
+    if raw.height != frame.height:
+        raise ValueError('The original file records could not be aligned with the import.')
+    spans = _csv_line_spans(path, encoding, delimiter, raw, {field: frame.columns.index(field)}, {index})
+    location = spans.get(index)
+    if location is None:
+        raise ValueError('The original file records could not be aligned with the import.')
+    return raw[field][index], {'line_start': location[0], 'line_end': location[1]}
 
 
 def _csv_header_warnings(path: Path, encoding: str, delimiter: str, columns: list[str], warnings) -> None:

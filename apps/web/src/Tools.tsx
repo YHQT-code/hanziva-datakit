@@ -1,9 +1,10 @@
 import { cloneElement, isValidElement, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChartNoAxesCombined, Download, FileJson, GitCompare, History, Play, Plus, RotateCcw, RotateCw, Table2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartNoAxesCombined, Download, FileJson, GitCompare, History, Play, Plus, RotateCcw, RotateCw, ShieldCheck, Table2, Upload, X } from 'lucide-react'
 import type { EditorView as SqlEditor } from '@codemirror/view'
 import type { EChartsType, EChartsCoreOption } from 'echarts/core'
 import type { Dataset as ToolDataset, Lang as Language } from './client'
 import { chartImage } from './chartExport'
+import DuplicateReview, {type DuplicateDecision} from './DuplicateReview'
 import { localizeError } from './errors'
 import './tools.css'
 
@@ -13,9 +14,11 @@ type Props = {
   dataset?: ToolDataset | null
   datasets: ToolDataset[]
   lang: Language
+  orderExercise?: boolean
   onDataset: (dataset: ToolDataset) => void
   onNotice?: (message: string) => void
   onOpenRow?: (row: number, column: string | null, revision: number, datasetId?: string) => void
+  onVerifyDelivery?: (trigger: HTMLButtonElement) => void
 }
 type Context = Omit<Props, 'view' | 'dataset'> & { dataset: ToolDataset; t: Msg }
 type Row = Record<string, unknown>
@@ -29,7 +32,8 @@ type ProfileField = { name: string; dtype: string; nulls: number; unique: number
 type ProfileData = { rows: number; columns: number; fields: ProfileField[] }
 type ProfileScope = { revision: number; total_columns: number }
 type ProfilePageData = ProfileData & ProfileScope
-type CleanReport = { changed_examples?: { source_row: number; before: Row; after: Row }[]; removed_examples?: { source_row: number; values: Row }[]; conversion_failures?: { field: string; source_row: number; original_value: unknown }[]; [key: string]: unknown }
+type KeyEdit = {match: Row; column: string; record: number; before: unknown; after: unknown}
+type CleanReport = { changed_examples?: { source_row: number; before: Row; after: Row }[]; removed_examples?: { source_row: number; values: Row }[]; conversion_failures?: { field: string; source_row: number; original_value: unknown }[]; stats?: {retained_examples?: {record: number; key: Row; reason: string}[]}; steps?: {stats?: {edit_by_key?: KeyEdit}}[]; [key: string]: unknown }
 type OutputPolicy = { format?: string; path: string; encoding?: string; delimiter?: string; allow_lossy?: boolean; formula_safe?: boolean }
 type ChangeResult = { dataset?: ToolDataset; report?: CleanReport; preview?: Results; preview_token?: string; output_policy?: OutputPolicy | string; quality?: QualityResult; quality_gate?: { minimum_score: number; score: number | null; passed: boolean }; profile?: ProfileData; input_versions?: { id: string; revision: number }[]; delivery_task?: string }
 type PipelineJob = { id: string; state: 'queued' | 'running' | 'committing' | 'succeeded' | 'failed' | 'cancelled'; progress: number; phase: string; error?: string; result?: ChangeResult }
@@ -51,7 +55,7 @@ export function pipelinePhase(phase: string, t: Msg) {
 }
 type QualityIssue = { id: number; column: string | null; type: string; count: number; message: string; severity: string; evidence_token?: string; rule_index?: number }
 type QualitySource = { dataset: {id: string; name: string; revision: number; rows: number}; import_source: ({name: string; sha256: string} & Record<string, unknown>) | null; is_import_snapshot: boolean }
-type QualityResult = { status?: 'scored' | 'no_data' | 'no_checks' | 'unscored'; score: number | null; dimensions: Record<string, number | null> | Row[]; checks?: Record<string, {failures: number; samples: number; passed: number}>; issues: QualityIssue[]; fields: unknown; source?: QualitySource; rule_set?: SavedRuleSet | null; engine_version?: string }
+type QualityResult = { status?: 'scored' | 'no_data' | 'no_checks' | 'unscored'; score: number | null; dimensions: Record<string, number | null> | Row[]; checks?: Record<string, {failures: number; samples: number; passed: number}>; coverage?: {rows: number; fields: {name: string; dtype: string}[]; rules: Rule[]; weights: Record<string, number>; scored_dimensions: string[]}; issues: QualityIssue[]; fields: unknown; source?: QualitySource; rule_set?: SavedRuleSet | null; engine_version?: string }
 type QualityEvidence = { columns: string[]; rows: unknown[][]; offset: number; limit: number; total: number }
 type ImportOptions = { selection?: string; encoding?: string; delimiter?: string; infer_types?: boolean; text_columns?: string[]; json_text_columns?: string[]; column_types?: Record<string, string>; allow_invalid?: boolean }
 type PipelineConfig = { version: 1; steps: Step[]; rules?: Rule[]; output?: OutputPolicy; profile?: boolean; input?: string; input_options?: ImportOptions; weights?: Record<string, number>; selection?: string; minimum_score?: number }
@@ -125,7 +129,7 @@ async function responseError(response: Response) {
   return localizeError(payload.error?.message || payload.message || response.statusText || `HTTP ${response.status}`)
 }
 
-function saveFile(blob: Blob, name: string) {
+export function saveFile(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -428,9 +432,12 @@ function parseImportOptions(text: string): ImportOptions {
   return options as ImportOptions
 }
 
-function StepForm({ step, onChange, dataset, datasets, t }: { step: Step; onChange: (step: Step) => void; dataset: ToolDataset; datasets: ToolDataset[]; t: Msg }) {
+function StepForm({ step, onChange, dataset, datasets, t, reviewDuplicates }: { step: Step; onChange: (step: Step) => void; dataset: ToolDataset; datasets: ToolDataset[]; t: Msg; reviewDuplicates?: boolean }) {
   const { op } = step
-  const set = (field: string, value: unknown) => onChange({ ...step, [field]: value })
+  function set(field: string, value: unknown) {
+    const discardDecisions = op === 'deduplicate' && ['method', 'columns', 'keys'].includes(field)
+    onChange({ ...step, [field]: value, ...(discardDecisions ? {decisions: undefined} : {}) })
+  }
   const [inputOptionsText, setInputOptionsText] = useState(JSON.stringify(step.input_options ?? {}, null, 2))
   const [inputOptionsError, setInputOptionsError] = useState('')
   const inputOptionsDirty = inputOptionsText !== JSON.stringify(step.input_options ?? {}, null, 2)
@@ -450,7 +457,12 @@ function StepForm({ step, onChange, dataset, datasets, t }: { step: Step; onChan
   return <div className="tool-form">
     {select('op', t('Operation', '操作'), cleanOptions(t))}
     {['date', 'rename', 'split', 'outliers', 'replace'].includes(op) && select('column', t('Field', '字段'), fieldOptions(dataset))}
-    {op === 'deduplicate' && <>{select('method', t('Keep', '保留'), [['first', t('First row', '首条记录')], ['last', t('Last row', '末条记录')], ['none', t('Only unique rows', '仅保留唯一记录')], ['detect', t('Detection only', '仅检测')]])}{columns('columns', t('Matching fields · blank uses all fields', '匹配字段（留空使用全部字段）'))}</>}
+    {op === 'deduplicate' && <>
+      {select('method', t('Keep', '保留'), [['first', t('First row', '首条记录')], ['last', t('Last row', '末条记录')], ['none', t('Only unique rows', '仅保留唯一记录')], ['detect', t('Detection only', '仅检测')],
+        ...(reviewDuplicates || step.method === 'reviewed' ? [['reviewed', t('Confirm each duplicate group', '逐组确认重复记录')] as Option] : [])])}
+      {columns(step.keys ? 'keys' : 'columns', step.method === 'reviewed' ? t('Duplicate key fields', '重复键字段') : t('Matching fields · blank uses all fields', '匹配字段（留空使用全部字段）'))}
+      {step.method === 'reviewed' && !reviewDuplicates && <p className="tool-caption">{t('Review the input in Clean data to create a step with confirmed decisions.', '在数据清洗中复核输入，即可保存带有确认决定的步骤。')}</p>}
+    </>}
     {op === 'drop_missing' && <>{select('method', t('Remove rows when', '删除条件'), [['any', t('Any selected field is missing', '任一所选字段缺失')], ['all', t('All selected fields are missing', '所有所选字段缺失')]])}{columns()}</>}
     {op === 'fill_missing' && <>{select('method', t('Fill method', '填充方式'), [['value', t('Fixed value', '固定值')], ['mean', t('Mean', '平均值')], ['median', t('Median', '中位数')], ['min', t('Minimum', '最小值')], ['max', t('Maximum', '最大值')], ['mode', t('Most frequent', '众数')]])}{step.method === 'value' && input('value', t('Replacement value', '填充值'))}{columns()}</>}
     {op === 'text' && <>{select('method', t('Text transformation', '文本转换'), [['trim', t('Trim whitespace', '去除首尾空格')], ['lower', t('Lowercase', '转为小写')], ['upper', t('Uppercase', '转为大写')], ['strip_special', t('Remove special characters', '删除特殊字符')]])}{columns()}</>}
@@ -486,7 +498,16 @@ function appliedSteps(steps: Step[], position: number): Step[] {
 }
 
 function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
-  const [step, setStep] = useState(defaultStep('deduplicate', dataset))
+  const draftKey = `datakit.duplicate-review.${dataset.id}`
+  const [step, setStep] = useState<Step>(() => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null')
+      if (draft?.revision === dataset.revision && draft.step?.op === 'deduplicate' && draft.step?.method === 'reviewed') return draft.step
+    } catch { /* Session storage is optional. */ }
+    return defaultStep('deduplicate', dataset)
+  })
+  const [draftRevision, setDraftRevision] = useState(dataset.revision)
+  const [groupCount, setGroupCount] = useState<{scope: string; total: number}>()
   const [result, setResult] = useState<ChangeResult>()
   const [reviewed, setReviewed] = useState('')
   const [history, setHistory] = useState<{ steps: Step[]; position: number }>()
@@ -504,6 +525,24 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
   const locked = action.busy || Boolean(taskId)
   const selectedOther = (step.op === 'append' || step.op === 'join') ? datasets.find(item => item.id === step.other_id) : undefined
   const signature = JSON.stringify([dataset.revision, selectedOther && [selectedOther.id, selectedOther.revision], step])
+  const reviewingDuplicates = step.op === 'deduplicate' && step.method === 'reviewed'
+  const duplicateKeys = strings(step.keys || step.columns)
+  const duplicateScope = JSON.stringify([dataset.revision, duplicateKeys])
+  const decisions = Array.isArray(step.decisions) ? step.decisions as DuplicateDecision[] : []
+  const canReview = Boolean(duplicateKeys.length && draftRevision === dataset.revision)
+  const incompleteReview = reviewingDuplicates && (!canReview || groupCount?.scope !== duplicateScope || decisions.length !== groupCount.total)
+
+  useEffect(() => {
+    if (draftRevision !== dataset.revision) {
+      setDraftRevision(dataset.revision)
+      setStep(current => current.method === 'reviewed' ? {...current, decisions: []} : current)
+      return
+    }
+    try {
+      if (reviewingDuplicates) sessionStorage.setItem(draftKey, JSON.stringify({revision: dataset.revision, step}))
+      else sessionStorage.removeItem(draftKey)
+    } catch { /* Session storage is optional. */ }
+  }, [step, dataset.revision, draftRevision, reviewingDuplicates])
 
   function rememberTask(id: string) {
     setTaskId(id)
@@ -558,7 +597,8 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
 
   async function run(preview: boolean) {
     const path = toolPath(dataset, 'clean')
-    const input = {step: cleanStep(step), preview, revision: dataset.revision}
+    const current = reviewingDuplicates ? {...step, decisions} : step
+    const input = {step: cleanStep(current), preview, revision: dataset.revision}
     if (preview) {
       setCancellable(true)
       setPreviewVersions(undefined)
@@ -625,11 +665,17 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
       <button disabled={locked || !dataset.can_redo} onClick={() => changeRevision('redo')}><RotateCw size={14} />{t('Redo', '重做')}</button>
       <button disabled={locked} onClick={async () => { if (showHistory) setShowHistory(false); else setShowHistory(Boolean(await readHistory())) }}><History size={14} />{t('History', '历史')}</button>
     </>}>
-      <fieldset className="tool-fieldset" disabled={locked}><StepForm dataset={dataset} datasets={datasets} step={step} t={t} onChange={next => { setStep(step.op === next.op ? next : defaultStep(next.op, dataset)); setResult(undefined) }} /></fieldset>
+      <fieldset className="tool-fieldset" disabled={locked}><StepForm dataset={dataset} datasets={datasets} step={step} t={t} reviewDuplicates onChange={next => { setStep(step.op === next.op ? next : defaultStep(next.op, dataset)); setResult(undefined) }} /></fieldset>
+      {reviewingDuplicates && (canReview ? <DuplicateReview key={duplicateScope} dataset={dataset} keys={duplicateKeys} decisions={decisions} locked={locked} t={t}
+        onCount={total => setGroupCount({scope: duplicateScope, total})}
+        onDecision={decision => {
+          setStep(current => ({...current, decisions: [...decisions.filter(item => item.group_sha256 !== decision.group_sha256), decision]}))
+          setResult(undefined)
+        }} /> : <p className="tool-caption">{t('Choose key fields to review duplicate groups.', '选择键字段以复核重复组。')}</p>)}
       <div className="tool-actions tool-footer">
-        <button disabled={locked} onClick={() => saveJSON({ version: 1, steps: [cleanStep(step)] }, 'cleaning-template.json')}><Download size={15} />{t('Save step', '保存步骤')}</button>
-        <button disabled={locked} onClick={() => run(true)}>{t('Preview impact', '预览影响')}</button>
-        <button className="primary" disabled={locked || reviewed !== signature || !previewVersions || step.op === 'outliers' || step.method === 'detect'} onClick={() => run(false)}><Play size={14} />{t('Apply step', '应用操作')}</button>
+        <button disabled={locked || incompleteReview} onClick={() => saveJSON({ version: 1, steps: [cleanStep(reviewingDuplicates ? {...step, decisions} : step)] }, 'cleaning-template.json')}><Download size={15} />{t('Save step', '保存步骤')}</button>
+        <button disabled={locked || incompleteReview} onClick={() => run(true)}>{t('Preview impact', '预览影响')}</button>
+        <button className="primary" disabled={locked || incompleteReview || reviewed !== signature || !previewVersions || step.op === 'outliers' || step.method === 'detect'} onClick={() => run(false)}><Play size={14} />{t('Apply step', '应用操作')}</button>
       </div>
       <Status action={action} t={t} cancellable={!taskId && cancellable} />
       {taskId && <div className="tool-actions">
@@ -644,6 +690,10 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
     {result && <Section title={t('Impact and result', '影响统计与结果')}>
       <ObjectTable value={result.report} t={t} />
       <p>{t('Sample row numbers refer to the current input revision, starting at 1.', '样例行号从 1 开始，指当前输入版本中的行。')}</p>
+      {!!result.report?.stats?.retained_examples?.length && <><h4>{t('Confirmed records kept · sample', '确认保留记录样例')}</h4><DataTable result={{
+        columns: [t('Input record', '输入记录序号'), t('Duplicate key', '重复键'), t('Reason', '保留依据')],
+        rows: result.report.stats.retained_examples.map(item => [item.record, item.key, item.reason]),
+      }} t={t} /></>}
       {!!result.report?.changed_examples?.length && <><h4>{t('Changed row samples', '发生变化的行样例')}</h4><ObjectTable value={result.report.changed_examples.map(example => ({ input_row: example.source_row, before: JSON.stringify(example.before), after: JSON.stringify(example.after) }))} t={t} /></>}
       {!!result.report?.removed_examples?.length && <><h4>{t('Removed row samples', '删除行样例')}</h4><ObjectTable value={result.report.removed_examples.map(example => ({ input_row: example.source_row, values: JSON.stringify(example.values) }))} t={t} /></>}
       {!!result.report?.conversion_failures?.length && <><h4>{t('Conversion failures', '转换失败样例')}</h4><ObjectTable value={result.report.conversion_failures} t={t} /></>}
@@ -699,7 +749,23 @@ function QualitySummary({ result, t }: { result: QualityResult; t: Msg }) {
       <span>{labels[name] || name}</span><span>{typeof score === 'number' ? `${show(score)}%` : t('Excluded', '未计入')}</span>
       {typeof score === 'number' && <progress value={score} max={100} />}
       {result.checks?.[name] && <small>{t(`${result.checks[name].failures} failed / ${result.checks[name].samples} checks`, `${result.checks[name].failures} 项失败 / ${result.checks[name].samples} 项检查`)}</small>}
+      {result.coverage && <small>{t('Weight', '权重')} {result.coverage.weights[name] ?? 1}
+        {!result.coverage.scored_dimensions.includes(name) && ` · ${t('Excluded from overall score', '未计入总分')}`}</small>}
     </div>)}</div>
+    {result.coverage && <details className="tool-details">
+      <summary>{t('Score coverage', '评分覆盖范围')}</summary>
+      <p>{t(`${result.coverage.rows.toLocaleString()} rows and ${result.coverage.fields.length.toLocaleString()} fields were scanned.`, `已扫描 ${result.coverage.rows.toLocaleString()} 行、${result.coverage.fields.length.toLocaleString()} 个字段。`)}</p>
+      <p>{t('Completeness checks every field. Whole-row duplicates contribute to uniqueness. Type validity checks non-finite numbers and configured type rules; format consistency checks whitespace in text fields and configured patterns. Statistical outliers are advisory and do not reduce the score.', '完整性检查覆盖全部字段，整行重复计入唯一性。类型有效性检查非有限数值和已配置的类型规则，格式一致性检查文本首尾空格和已配置的格式规则。统计异常仅供参考，不扣分。')}</p>
+      <details><summary>{t('Scanned fields', '已扫描字段')} ({result.coverage.fields.length.toLocaleString()})</summary>
+        <FieldPages columns={result.coverage.fields} t={t} label={t('Find fields', '查找字段')}>{shown =>
+          <DataTable t={t} result={{columns: [t('Field', '字段'), t('Type', '类型')], rows: shown.map(field => [field.name, field.dtype])}} />}
+        </FieldPages>
+      </details>
+      <details><summary>{t('Configured rules', '已配置规则')} ({result.coverage.rules.length.toLocaleString()})</summary>
+        {result.coverage.rules.length ? <DataTable t={t} result={{columns: [t('Field', '字段'), t('Rule', '规则'), t('Settings', '设置')], rows: result.coverage.rules.map(({column, type, ...settings}) => [column, qualityIssueType(type, t), settings])}} />
+          : <p>{t('No business rules were configured for this scan.', '本次扫描未配置业务规则。')}</p>}
+      </details>
+    </details>}
   </div>
 }
 
@@ -877,7 +943,7 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
   const canonical = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left.localeCompare(right))) : item)
   const referenceResult = reportReference && result && scannedSignature === qualitySignature && reportReference.settings === draft
-    ? ['status', 'score', 'dimensions', 'checks', 'issues'].every(key => {
+    ? ['status', 'score', 'dimensions', 'checks', 'issues', ...(Object.hasOwn(reportReference.report, 'coverage') ? ['coverage'] : [])].every(key => {
       const actual = key === 'issues' ? result.issues.map(({evidence_token: _token, ...issue}) => issue) : result[key as keyof QualityResult]
       return canonical(actual) === canonical(reportReference.report[key])
     }) : undefined
@@ -1514,18 +1580,31 @@ function Convert({ dataset, datasets, t }: Context) {
   </>
 }
 
+type NonFiniteMark = {path: (string | number)[]; value: 'NaN' | 'Infinity' | '-Infinity'}
+function displayComparisonValue(value: unknown, marks: NonFiniteMark[] | undefined, path: (string | number)[] = []): unknown {
+  if (!marks?.length) return value
+  const direct = marks.find(mark => mark.path.length === path.length && mark.path.every((part, index) => part === path[index]))
+  if (direct) return direct.value
+  if (Array.isArray(value)) return value.map((item, index) => displayComparisonValue(item, marks, [...path, index]))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, displayComparisonValue(item, marks, [...path, key])]))
+  return value
+}
+
 type Comparison = {
   added: number; removed: number; modified: number
   numeric_tolerance: string
   changes_offset: number; changes_limit: number; changes_total: number
   schema: { added: string[]; removed: string[]; changed: { column: string; before: string; after: string }[] }
-  changes: { type: string; key: unknown; before?: unknown; after?: unknown; old_row: number | null; new_row: number | null; fields?: { column: string; old: unknown; new: unknown }[] }[]
+  input_schemas: Record<'old' | 'new', {name: string; dtype: string}[]>
+  changes: { type: string; key: unknown; before?: unknown; after?: unknown; old_row: number | null; new_row: number | null; fields?: { column: string; old: unknown; new: unknown }[]; non_finite?: {before: NonFiniteMark[]; after: NonFiniteMark[]} }[]
   changes_truncated: boolean
   statistics: unknown
   scope: {filters: ComparisonFilter[]; old: ComparisonCounts; new: ComparisonCounts}
   input_versions: Record<'old' | 'new', {name: string; id: string; revision: number; snapshot_position?: number}>
 }
 type ComparisonFilter = {column: string; op: string; value?: string}
+type FieldTolerance = {column: string; value: string; unit: string}
+const validComparisonTolerance = (value: string) => value.length <= 256 && /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) && Number.isFinite(Number(value))
 type ComparisonCounts = {source_rows: number; matched_rows: number}
 const comparisonValuelessOperators = new Set(['null', 'not_null', 'empty', 'not_empty', 'whitespace'])
 
@@ -1556,6 +1635,8 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   const commonId = dataset.columns.find(column => /(^id$|_id$|^sku$)/i.test(column.name) && datasets.find(item => item.id !== dataset.id)?.columns.some(next => column.name === next.name))?.name
   const [keys, setKeys] = useState<string[]>(commonId ? [commonId] : [])
   const [numericTolerance, setNumericTolerance] = useState('0')
+  const [numericToleranceUnit, setNumericToleranceUnit] = useState('')
+  const [fieldTolerances, setFieldTolerances] = useState<FieldTolerance[]>([])
   const [changeType, setChangeType] = useState('')
   const [filters, setFilters] = useState<ComparisonFilter[]>([])
   const [result, setResult] = useState<Comparison>()
@@ -1569,6 +1650,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   const [historyRowData, setHistoryRowData] = useState<{field_total: number; field_offset: number; next_field_offset: number | null; fields: {name: string; value: unknown; clipping: string | null}[]}>()
   const [historyRowError, setHistoryRowError] = useState('')
   const [offset, setOffset] = useState(0)
+  const [schemaOffset, setSchemaOffset] = useState(0)
   const action = useAction()
   const reportExport = useReportExport(action, t, onNotice)
   useEffect(() => {
@@ -1634,12 +1716,21 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
     return reason ? [{index, column: filter.column, reason}] : []
   })
   const filtersReady = invalidFilters.length === 0
+  const numericType = (dtype: string | undefined) => !!dtype && /^(?:U?Int|Float|Decimal)/i.test(dtype)
+  const numericColumns = columns.filter(column => !used.includes(column.name) && numericType(column.dtype) && numericType(newData?.columns.find(item => item.name === column.name)?.dtype))
+  const numericNames = new Set(numericColumns.map(column => column.name))
+  const tolerancesReady = validComparisonTolerance(numericTolerance || '0') && numericToleranceUnit.length <= 64 && !/[\x00-\x1f\x7f]/.test(numericToleranceUnit) && fieldTolerances.length <= 100 &&
+    fieldTolerances.every(item => numericNames.has(item.column) && validComparisonTolerance(item.value) && item.unit.length <= 64 && !/[\x00-\x1f\x7f]/.test(item.unit)) &&
+    new Set(fieldTolerances.map(item => item.column)).size === fieldTolerances.length
 
   const comparisonInput = () => ({
     old_id: mode === 'history' ? dataset.id : oldId, new_id: mode === 'history' ? dataset.id : newId, old_revision: oldData?.revision, new_revision: newData?.revision,
     ...(mode === 'history' && historyStep ? {old_position: historyStep.position} : {}),
     ...(mode === 'history' && newHistoryStep ? {new_position: newHistoryStep.position} : {}),
     keys: used, numeric_tolerance: numericTolerance || '0', ...(changeType ? { change_type: changeType } : {}),
+    ...(numericToleranceUnit.trim() ? {numeric_tolerance_unit: numericToleranceUnit} : {}),
+    ...(fieldTolerances.length ? {column_tolerances: Object.fromEntries(fieldTolerances.map(item => [item.column, item.value]))} : {}),
+    ...(fieldTolerances.some(item => item.unit.trim()) ? {column_tolerance_units: Object.fromEntries(fieldTolerances.filter(item => item.unit.trim()).map(item => [item.column, item.unit]))} : {}),
     ...(filters.length ? { filters: filters.map(({column, op, value}) =>
       comparisonValuelessOperators.has(op) ? { column, op } : { column, op, value }) } : {}),
   })
@@ -1682,12 +1773,23 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
       const incomingFilters = values.filters ?? []
       const incomingType = values.change_type ?? ''
       const tolerance = values.numeric_tolerance ?? '0'
+      const globalUnit = values.numeric_tolerance_unit ?? ''
       const textTolerance = typeof tolerance === 'string' || typeof tolerance === 'number' ? String(tolerance) : ''
+      const incomingTolerances = values.column_tolerances ?? {}
+      const incomingUnits = values.column_tolerance_units ?? {}
       const operators = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', ...comparisonValuelessOperators])
       if (!Array.isArray(incomingKeys) || !incomingKeys.length || incomingKeys.some(key => typeof key !== 'string' || !key) ||
           new Set(incomingKeys).size !== incomingKeys.length || !Array.isArray(incomingFilters) || incomingFilters.length > 20 ||
           typeof incomingType !== 'string' || !['', 'added', 'removed', 'modified'].includes(incomingType) ||
-          !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(textTolerance) || !Number.isFinite(Number(textTolerance))) throw invalid()
+          !validComparisonTolerance(textTolerance) || typeof globalUnit !== 'string' || globalUnit.length > 64 || (globalUnit !== '' && !globalUnit.trim()) || /[\x00-\x1f\x7f]/.test(globalUnit) || !incomingTolerances || typeof incomingTolerances !== 'object' || Array.isArray(incomingTolerances) || Object.keys(incomingTolerances).length > 100 ||
+          !incomingUnits || typeof incomingUnits !== 'object' || Array.isArray(incomingUnits)) throw invalid()
+      const units = incomingUnits as Record<string, unknown>
+      if (Object.entries(units).some(([column, unit]) => !Object.prototype.hasOwnProperty.call(incomingTolerances, column) || typeof unit !== 'string' || !unit.trim() || unit.length > 64 || /[\x00-\x1f\x7f]/.test(unit))) throw invalid()
+      const parsedTolerances: FieldTolerance[] = Object.entries(incomingTolerances).map(([column, value]) => {
+        const text = typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+        if (!column || !validComparisonTolerance(text)) throw invalid()
+        return {column, value: text, unit: typeof units[column] === 'string' && Object.prototype.hasOwnProperty.call(units, column) ? units[column] as string : ''}
+      })
       const parsedFilters: ComparisonFilter[] = incomingFilters.map(item => {
         if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid()
         const filter = item as Record<string, unknown>
@@ -1707,7 +1809,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
       const sources = provenance && typeof provenance === 'object' && !Array.isArray(provenance) ? provenance as Record<string, unknown> : {}
       const original = parseSource(sources.old), updated = parseSource(sources.new)
       setLoadedSources(original && updated ? {old: original, new: updated} : null)
-      setKeys(incomingKeys as string[]); setFilters(parsedFilters); setNumericTolerance(textTolerance); setChangeType(String(incomingType))
+      setKeys(incomingKeys as string[]); setFilters(parsedFilters); setNumericTolerance(textTolerance); setNumericToleranceUnit(globalUnit); setFieldTolerances(parsedTolerances); setChangeType(String(incomingType))
       setOffset(0); setResult(undefined); setKeyIssue(undefined); setSelectedChange(undefined); setHistoryRow(undefined); setLoadedSettings(true)
     })
   }
@@ -1752,7 +1854,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
       </div> : null
 
   return <>
-    <Section title={t('Compare versions', '对比版本')} actions={<><input ref={summaryFile} type="file" accept=".json,application/json" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void loadComparisonSettings(file) }}/><button disabled={action.busy} onClick={() => summaryFile.current?.click()}><Upload size={14}/>{t('Load summary settings', '载入摘要设置')}</button><button className="primary" disabled={action.busy || (mode === 'history' ? !historyStep || !oldData || !newData || historyStep.position === (newHistoryStep?.position ?? history?.position) : !oldId || !newId || oldId === newId) || !used.length || !!missingKeys.length || !filtersReady} onClick={() => void compare()}><GitCompare size={15} />{t('Compare datasets', '对比数据集')}</button></>}>
+    <Section title={t('Compare versions', '对比版本')} actions={<><input ref={summaryFile} type="file" accept=".json,application/json" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void loadComparisonSettings(file) }}/><button disabled={action.busy} onClick={() => summaryFile.current?.click()}><Upload size={14}/>{t('Load summary settings', '载入摘要设置')}</button><button className="primary" disabled={action.busy || (mode === 'history' ? !historyStep || !oldData || !newData || historyStep.position === (newHistoryStep?.position ?? history?.position) : !oldId || !newId || oldId === newId) || !used.length || !!missingKeys.length || !filtersReady || !tolerancesReady} onClick={() => void compare()}><GitCompare size={15} />{t('Compare datasets', '对比数据集')}</button></>}>
       {loadedSettings && <div className="inline-status" role="status"><div><p>{t('Settings loaded. Review the selected inputs and revisions; the summary does not switch datasets or snapshots and no comparison has run.', '设置已载入。请核对当前选择的输入和版本；载入不会切换数据集或快照，也不会自动运行对比。')}</p>
         {loadedSources ? <>
           {(['old', 'new'] as const).map(side => <p key={side}>{side === 'old' ? t('Summary original', '摘要原始输入') : t('Summary new', '摘要新版输入')}：{loadedSources[side].name} · {t('Revision', '版本')} {loadedSources[side].revision}{loadedSources[side].snapshot_position !== undefined && ` · ${t('Snapshot step', '快照步骤')} ${loadedSources[side].snapshot_position}`}</p>)}
@@ -1773,7 +1875,22 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
       {oldData && newData && <p className="tool-caption">{t('Current input revisions', '当前输入版本')}：{oldData.name} · {oldData.revision} / {newData.name} · {newData.revision}</p>}
       {missingKeys.length > 0 && <p className="tool-error" role="alert">{t(`Selected keys are not shared by the current inputs: ${missingKeys.join(', ')}. Select matching inputs or choose keys again.`, `当前输入缺少共同键字段：${missingKeys.join('、')}。请选择匹配的输入或重新选择键字段。`)}</p>}
       <ColumnPicker columns={columns} value={keys} onChange={value => { setKeys(value); setOffset(0); setResult(undefined) }} t={t} />
-      <div className="tool-form"><Field label={t('Absolute numeric tolerance', '绝对数值容差')}><input type="number" min="0" step="any" value={numericTolerance} onChange={event => { setNumericTolerance(event.target.value); setOffset(0); setResult(undefined) }} /></Field></div>
+      <div className="tool-form"><Field label={t('Absolute numeric tolerance', '绝对数值容差')}><input type="number" min="0" step="any" value={numericTolerance} onChange={event => { setNumericTolerance(event.target.value); setOffset(0); setResult(undefined) }} /></Field><Field label={t('Default tolerance unit (optional)', '默认容差单位（可选）')}><input maxLength={64} value={numericToleranceUnit} placeholder={t('For example, USD', '例如 USD')} onChange={event => setNumericToleranceUnit(event.target.value)}/></Field></div>
+      <details className="tool-details">
+        <summary>{t('Field-specific tolerances', '按字段设置容差')}{fieldTolerances.length ? ` (${fieldTolerances.length})` : ''}</summary>
+        <p className="tool-caption">{t('The default applies to each numeric field unless overridden here. Record the unit for each override; it is a label, not a conversion or currency check. Filter currencies separately when needed.', '默认容差适用于每个数值字段；此处可单独覆盖并记录单位。单位只是标注，不会自动换算或检查币种；必要时请分别筛选币种。')}</p>
+        {fieldTolerances.map((item, index) => <div className="tool-form" key={index}>
+          <Field label={t(`Tolerance field ${index + 1}`, `容差字段 ${index + 1}`)}><Select value={numericNames.has(item.column) ? item.column : ''} options={numericColumns.map(column => [column.name, column.name])} placeholder={t('Choose a shared numeric field', '选择共同数值字段')} onChange={column => setFieldTolerances(current => current.map((entry, position) => position === index ? {...entry, column, unit: ''} : entry))}/></Field>
+          <Field label={t(`Tolerance for field ${index + 1}`, `字段 ${index + 1} 的容差`)}><input type="text" inputMode="decimal" value={item.value} onChange={event => { const value = event.target.value; setFieldTolerances(current => current.map((entry, position) => position === index ? {...entry, value} : entry)) }}/></Field>
+          <Field label={t(`Unit for field ${index + 1} (optional)`, `字段 ${index + 1} 的单位（可选）`)}><input type="text" maxLength={64} value={item.unit} placeholder={t('For example, USD', '例如 USD')} onChange={event => { const unit = event.target.value; setFieldTolerances(current => current.map((entry, position) => position === index ? {...entry, unit} : entry)) }}/></Field>
+          <button type="button" onClick={() => setFieldTolerances(current => current.filter((_, position) => position !== index))}><X size={14}/>{t(`Remove tolerance ${index + 1}`, `移除容差 ${index + 1}`)}</button>
+        </div>)}
+        <button type="button" disabled={fieldTolerances.length >= 100 || !numericColumns.some(column => !fieldTolerances.some(item => item.column === column.name))} onClick={() => {
+          const column = numericColumns.find(candidate => !fieldTolerances.some(item => item.column === candidate.name))
+          if (column) setFieldTolerances(current => [...current, {column: column.name, value: '0', unit: ''}])
+        }}><Plus size={14}/>{t('Add field tolerance', '添加字段容差')}</button>
+      </details>
+      {!tolerancesReady && <p className="tool-error" role="alert">{t('Check tolerances: each field must be a different shared numeric non-key field, with a finite non-negative value.', '请检查容差：每个字段必须是不同的共同数值非键字段，且容差为有限的非负数。')}</p>}
       {oldData && newData && invalidFilters.length > 0 && <div className="tool-error" role="alert">
         <p>{t('Fix the source filters before comparing:', '请先修正源记录筛选条件：')}</p>
         <ul>{invalidFilters.map(({index, column, reason}) => <li key={index}>{t(`Filter ${index + 1}`, `条件 ${index + 1}`)} · {column}：{reason}</li>)}</ul>
@@ -1807,7 +1924,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
         {!filterChoices.length && <p className="tool-caption">{t('Source filters require a shared field with matching types, or decimal fields with different precision or scale.', '源记录筛选要求共同字段的类型一致；精确小数字段的小数位数或精度可以不同。')}</p>}
       </details>
       <Field label={t('Filter row changes', '筛选记录差异')}><Select value={changeType} onChange={value => { setChangeType(value); setOffset(0); setResult(undefined) }} placeholder={t('All changes', '全部差异')} options={[[ 'added', t('Added', '新增')], ['removed', t('Removed', '删除')], ['modified', t('Modified', '修改')]]} /></Field>
-      <p className="tool-caption">{t('Differences no larger than this are treated as equal for numeric row fields. Zero means exact comparison; summary statistics remain exact.', '数值记录字段的差异小于或等于此值时按相同处理。0 表示精确比较；统计摘要仍按精确值计算。')}</p>
+      <p className="tool-caption">{t('Numeric differences no larger than the applicable field tolerance are treated as equal. Zero means exact row comparison. Statistics cover all matching rows; means use floating-point arithmetic and can round or overflow.', '数值差异小于或等于该字段适用容差时按相同处理。0 表示逐行精确比较。统计覆盖全部匹配记录；均值使用浮点运算，可能舍入或溢出。')}</p>
       <Status action={action} t={t} cancellable={reportExport.cancellable} onCancel={reportExport.cancel} />
       <ReportPreparation progress={reportExport.progress} t={t} />
     </Section>
@@ -1830,7 +1947,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
     </Section>}
     {result && comparedSignature !== comparisonSignature && <p className="tool-caption" role="status">{t('Inputs changed. Compare again before reviewing or exporting.', '输入已变化，请重新对比后再查看或导出。')}</p>}
     {result && comparedSignature === comparisonSignature && <>
-      <Section title={t('Comparison summary · all change types', '对比摘要 · 全部差异类型')} actions={<button onClick={() => saveJSON({ inputs: comparisonInput(), input_versions: result.input_versions, scope: result.scope, added: result.added, removed: result.removed, modified: result.modified, filtered_changes_total: result.changes_total, schema: result.schema, statistics: result.statistics }, 'dataset-comparison-summary.json')}><Download size={14} />{t('Summary JSON', '摘要 JSON')}</button>}>
+      <Section title={t('Comparison summary · all change types', '对比摘要 · 全部差异类型')} actions={<button onClick={() => saveJSON({ inputs: comparisonInput(), input_versions: result.input_versions, input_schemas: result.input_schemas, scope: result.scope, added: result.added, removed: result.removed, modified: result.modified, filtered_changes_total: result.changes_total, schema: result.schema, statistics: result.statistics }, 'dataset-comparison-summary.json')}><Download size={14} />{t('Summary JSON', '摘要 JSON')}</button>}>
         {(['old', 'new'] as const).map(side => {
           const source = result.input_versions[side]
           const matched = result.scope[side].matched_rows.toLocaleString()
@@ -1838,6 +1955,8 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
           const label = side === 'old' ? t('Original', '原始') : t('New', '新版')
           return <p key={side} className="tool-caption">{label} · {source.name} · {t('Revision', '版本')} {source.revision}{source.snapshot_position !== undefined && ` · ${t('Snapshot step', '快照步骤')} ${source.snapshot_position}`} · {t(`${matched} of ${total} rows compared`, `对比 ${matched} / ${total} 行`)}</p>
         })}
+        <p className="tool-caption">{t('Default numeric tolerance', '默认数值容差')}：{numericTolerance || '0'} · {numericToleranceUnit.trim() || t('unit not recorded', '未记录单位')}</p>
+        {fieldTolerances.map(item => <p key={item.column} className="tool-caption">{item.column}：{item.value} · {item.unit.trim() || t('unit not recorded', '未记录单位')}</p>)}
         <div className="tool-metrics">{[['added', t('Added', '新增')], ['removed', t('Removed', '删除')], ['modified', t('Modified', '修改')]].map(([key, label]) => <div key={key}><span>{label}</span><strong>{show(result[key as keyof Comparison])}</strong></div>)}</div>
       </Section>
       <Section title={t('Row changes', '记录差异')} actions={<>
@@ -1847,10 +1966,15 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
       </>}>
         <p className="tool-caption">{t(`Showing ${result.changes_total === 0 ? 0 : offset + 1}–${Math.min(offset + result.changes.length, result.changes_total)} of ${result.changes_total} row changes.`, `显示第 ${result.changes_total === 0 ? 0 : offset + 1}–${Math.min(offset + result.changes.length, result.changes_total)} 条，共 ${result.changes_total} 条差异。`)}</p>
         <p className="tool-caption">{t('Row numbers refer to each complete input before source filters.', '行号对应筛选前各自完整输入的数据行。')}</p>
+        {result.changes.some(change => change.non_finite) && <p className="tool-caption">{t('NaN and infinity are displayed distinctly from null. The JSONL marks their paths in non_finite.', 'NaN 和无穷大会与空值区分显示；JSONL 使用 non_finite 标记它们的位置。')}</p>}
         <DataTable t={t} result={{ columns: [t('Change', '变更'), t('Key', '键'), t('Field', '字段'), t('Before', '原值'), t('After', '新值'), t('Original row', '原始行'), t('New row', '新版行')], rows: result.changes.flatMap(change => {
           const label = { added: t('Added', '新增'), removed: t('Removed', '删除'), modified: t('Modified', '修改') }[change.type] ?? change.type
           const rows = [change.old_row === null ? null : change.old_row + 1, change.new_row === null ? null : change.new_row + 1]
-          return change.fields?.length ? change.fields.map(field => [label, change.key, field.column, field.old, field.new, ...rows]) : [[label, change.key, null, change.before, change.after, ...rows]]
+          const key = displayComparisonValue(change.key, change.after ? change.non_finite?.after : change.non_finite?.before)
+          return change.fields?.length ? change.fields.map(field => [label, key, field.column,
+            displayComparisonValue(field.old, change.non_finite?.before, [field.column]),
+            displayComparisonValue(field.new, change.non_finite?.after, [field.column]), ...rows]) : [[label, key, null,
+            displayComparisonValue(change.before, change.non_finite?.before), displayComparisonValue(change.after, change.non_finite?.after), ...rows]]
         }) }} onRow={row => { if (Array.isArray(row)) { setHistoryRow(undefined); setSelectedChange({signature: comparisonSignature, oldRow: typeof row[5] === 'number' ? row[5] - 1 : null, newRow: typeof row[6] === 'number' ? row[6] - 1 : null, column: typeof row[2] === 'string' ? row[2] : null}) } }} />
         {historyPreview}
         {selectedChange?.signature === comparisonSignature && <div className="tool-actions">
@@ -1864,8 +1988,19 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
           ...result.schema.removed.map(name => [t('Removed', '删除'), name]),
           ...result.schema.changed.map(field => [t('Type changed', '类型变更'), field.column, field.before, field.after]),
         ] }} />
+        {(() => {
+          const oldTypes = new Map(result.input_schemas.old.map(field => [field.name, field.dtype]))
+          const newTypes = new Map(result.input_schemas.new.map(field => [field.name, field.dtype]))
+          const names = [...new Set([...oldTypes.keys(), ...newTypes.keys()])]
+          const start = Math.min(schemaOffset, Math.max(0, Math.floor((names.length - 1) / 50) * 50))
+          return <details className="tool-details"><summary>{t('All input field types', '两侧完整字段类型')} ({names.length})</summary>
+            <p className="tool-caption">{t('These types explain values serialized as text, including exact decimals and large integers. The full lists are in Summary JSON.', '字段类型可帮助解释以文本保存的精确小数和大整数。完整列表包含在摘要 JSON 中。')}</p>
+            <DataTable t={t} result={{columns: [t('Field', '字段'), t('Original type', '原始类型'), t('New type', '新版类型')], rows: names.slice(start, start + 50).map(name => [name, oldTypes.get(name) ?? null, newTypes.get(name) ?? null])}}/>
+            <div className="tool-actions"><button type="button" disabled={start === 0} onClick={() => setSchemaOffset(Math.max(0, start - 50))}>{t('Previous fields', '上一组字段')}</button><button type="button" disabled={start + 50 >= names.length} onClick={() => setSchemaOffset(start + 50)}>{t('Next fields', '下一组字段')}</button></div>
+          </details>
+        })()}
       </Section>
-      <Section title={t('Statistic changes', '统计指标变更')}><ObjectTable value={result.statistics} t={t} /></Section>
+      <Section title={t('Statistic changes', '统计指标变更')}><p className="tool-caption">{t('Mean values use floating-point arithmetic and may round or overflow. Non-finite computed statistics are identified in the report.', '均值使用浮点运算，可能舍入或溢出；报告会标出计算结果为非有限值的统计项。')}</p><ObjectTable value={result.statistics} t={t} /></Section>
     </>}
   </>
 }
@@ -2274,7 +2409,7 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
         {t('Export the full CSV to download the complete result within the export limits.', '可用「导出完整结果 CSV」下载导出限额内的全部结果。')}
       </p>}
       {!result.truncated && !result.save_token && <p className="tool-caption" role="status">{t('This preview is too large to save in memory. Narrow the query or export the full result.', '此预览过大，无法在内存中保存为数据集；请缩小查询范围或导出完整结果。')}</p>}
-      <p className="tool-caption">{t('Full export runs the query again against the same source revisions; functions such as random() can produce different values.', '完整导出会基于相同来源版本重新执行查询；random() 等函数可能产生不同的值。')}</p>
+      <p className="tool-caption">{t('Full export runs the query again against the same source revisions. Functions such as random() can produce different values. Use ORDER BY with a unique tie-breaker when the output order or a LIMIT must be repeatable.', '完整导出会基于相同来源版本重新执行查询。random() 等函数可能产生不同的值。需要重现输出顺序或 LIMIT 结果时，请用 ORDER BY 和唯一字段确定排序。')}</p>
       <p className="tool-caption">{t('CSV represents non-finite numbers and binary values as text. Formula-like text is not modified; use the converter for spreadsheet-safe export.', 'CSV 将非有限数值和二进制值表示为文本。类似公式的文本不会自动修改；如需表格安全导出，请使用转换器。')}</p>
       <DataTable t={t} result={{...result, rows: result.rows.slice(pageStart, pageStart + pageSize), truncated: false, total: undefined}} />
       {result.rows.length > pageSize && <div className="tool-actions">
@@ -2327,7 +2462,21 @@ function projectedPipelineInputs(dataset: ToolDataset, steps: Step[], datasets: 
   return inputs
 }
 
-function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) {
+function KeyEditReview({report, t}: {report?: CleanReport; t: Msg}) {
+  const edits = report?.steps?.flatMap((step, index) => step.stats?.edit_by_key ? [[index + 1, step.stats.edit_by_key] as const] : [])
+  if (!edits?.length) return null
+  const value = (cell: unknown) => cell === null ? t('Null', '空值') : cell === '' ? t('Empty string', '空字符串') : String(cell)
+  return <div className="tool-key-edits">
+    <h3>{t('Edits by key', '按键修订')}</h3>
+    <DataTable t={t} result={{
+      columns: [t('Step', '步骤'), t('Record key', '记录键'), t('Record at this step', '本步记录序号'), t('Field', '字段'), t('Before', '旧值'), t('After', '新值')],
+      rows: edits.map(([index, edit]) => [index, Object.entries(edit.match).map(([field, key]) => `${field} = ${value(key)}`).join(' · '),
+        edit.record, edit.column, value(edit.before), value(edit.after)]),
+    }} />
+  </div>
+}
+
+function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise, onVerifyDelivery, t }: Context) {
   const [steps, setSteps] = useState<Step[]>([])
   const [rules, setRules] = useState<Rule[]>([])
   const [profile, setProfile] = useState(true)
@@ -2351,6 +2500,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
   const previewOperation = useRef('')
   const cancelRequested = useRef(false)
   const file = useRef<HTMLInputElement>(null)
+  const deliveryButton = useRef<HTMLButtonElement>(null)
   const action = useAction()
   const operationNames = Object.fromEntries(cleanOptions(t))
   const projectedInputs = useMemo(() => projectedPipelineInputs(dataset, steps, datasets), [dataset, datasets, steps])
@@ -2402,7 +2552,12 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
   async function finishTask(id: string, signal: AbortSignal) {
     const job = await followPipelineJob(id, signal)
     if (!job) return undefined
-    rememberTask('')
+    if (orderExercise && job.state === 'succeeded' && job.result?.delivery_task) {
+      // Reopen the completed receipt in this tab without running the task again.
+      taskId.current = ''
+    } else {
+      rememberTask('')
+    }
     if (job.state === 'failed') throw new Error(job.error || t('Pipeline failed.', '流水线失败。'))
     if (job.state === 'cancelled') {
       setNotice(job.error || t('Pipeline cancelled.', '流水线已取消。'))
@@ -2411,7 +2566,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     return job.result
   }
 
-  function load(details: string) {
+  function load(details: string, defaultParquet = false) {
     try {
       const config: unknown = JSON.parse(details)
       if (!config || typeof config !== 'object' || !('version' in config && config.version === 1) || !('steps' in config && Array.isArray(config.steps)) || !config.steps.every(step => step && typeof step === 'object' && typeof step.op === 'string')) {
@@ -2424,7 +2579,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
       }
       const rawOutput = imported.output as PipelineConfig['output'] | string
       const output = typeof rawOutput === 'string' ? { path: rawOutput, format: rawOutput.split('.').pop()?.toLowerCase() || '' } : rawOutput
-      const importedFormat = output?.format || output?.path?.split('.').pop()?.toLowerCase() || ''
+      const importedFormat = output?.format || output?.path?.split('.').pop()?.toLowerCase() || (defaultParquet ? 'parquet' : '')
       if (importedFormat && !outputFormats.some(([id]) => id === importedFormat)) throw new Error(t('The template specifies an unsupported output format.', '模板指定的输出格式不受支持。'))
       if (imported.rules && (!Array.isArray(imported.rules) || !imported.rules.every(rule => typeof rule?.type === 'string' && typeof rule?.column === 'string'))) throw new Error(t('Each quality rule needs a type and column.', '每条质量规则都需要类型和字段。'))
       setSteps(imported.steps.map(step => {
@@ -2477,7 +2632,10 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     const { steps, version, rules, weights, profile, minimum_score, output } = config
     setJobProgress(undefined)
     cancelRequested.current = false
-    if (preview) setPreviewVersions(undefined)
+    if (preview) {
+      setReviewed('')
+      setPreviewVersions(undefined)
+    }
     const response = await action.run(async signal => {
       // Keep the short task-creation request alive so an abort always has a task ID to cancel.
       awaitingTask.current = !preview
@@ -2577,12 +2735,26 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     if (response.dataset && response.dataset.revision >= dataset.revision) onDataset(response.dataset)
   }
 
+  async function fetchOrderTemplate(signal: AbortSignal) {
+    const response = await fetch('/api/examples/seven-orders/import_edge_cases.pipeline.json', {signal})
+    if (!response.ok) throw new Error(await responseError(response))
+    return response.text()
+  }
+
+  async function loadOrderExercise() {
+    const text = await action.run(fetchOrderTemplate)
+    if (text !== undefined) load(text, true)
+  }
+
   useEffect(() => {
     let storedId = ''
     try { storedId = sessionStorage.getItem(taskStorageKey) || '' } catch { /* Storage can be disabled by the browser. */ }
-    if (!storedId) return
-    taskId.current = storedId
-    void resumeTask(storedId)
+    if (storedId) {
+      taskId.current = storedId
+      void resumeTask(storedId)
+    } else if (orderExercise) {
+      void loadOrderExercise()
+    }
     return () => action.cancel()
   }, [dataset.id])
 
@@ -2611,18 +2783,18 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     setTemplate(current => ({ ...current, output: { ...current.output, path: config.output?.path ?? `processed.${format}`, format, ...changes } }))
   }
 
-  const deliveryTask = result?.delivery_task
+  const currentResult = result?.dataset || reviewed === signature ? result : undefined
+  const deliveryTask = currentResult?.delivery_task
+  useEffect(() => {
+    if (orderExercise && deliveryTask) deliveryButton.current?.focus()
+  }, [orderExercise, deliveryTask])
   return <>
     <Section title={t('Pipeline template', '流水线模板')} actions={<>
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={async event => { const selected = event.target.files?.[0]; event.target.value = ''; if (selected) { try { load(await selected.text()) } catch (error) { setNotice(String(error)) } } }} />
       <button disabled={action.busy} onClick={() => file.current?.click()}><Upload size={14} />{t('Load JSON', '载入 JSON')}</button>
       <button disabled={action.busy || inputOptionsDirty || hasUnappliedStepInputOptions} onClick={() => { setNotice(''); setOrderTemplate(false); setTextEditor(JSON.stringify(portableConfig(), null, 2)) }}><FileJson size={14} />{t('Edit JSON', '编辑 JSON')}</button>
       <button disabled={action.busy || textEditor !== undefined || inputOptionsDirty || hasUnappliedStepInputOptions} onClick={async () => {
-        const text = await action.run(async signal => {
-          const response = await fetch('/api/examples/seven-orders/import_edge_cases.pipeline.json', {signal})
-          if (!response.ok) throw new Error(await responseError(response))
-          return response.text()
-        })
+        const text = await action.run(fetchOrderTemplate)
         if (text !== undefined) { setNotice(''); setOrderTemplate(true); setTextEditor(text) }
       }}>{t('Review order exercise template', '查看订单演练模板')}</button>
       <button disabled={inputOptionsDirty || hasUnappliedStepInputOptions} onClick={() => saveJSON(portableConfig(), 'pipeline.json')}><Download size={14} />{t('Save JSON', '保存 JSON')}</button>
@@ -2642,7 +2814,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
         {inputOptionsError && <p className="tool-error" role="alert">{inputOptionsError}</p>}
       </details>
       {textEditor !== undefined && <div className="tool-json-editor">
-        {orderTemplate && <p role="status">{t('This example edits specific row positions. Use it only with the seven synthetic order rows; review the template before choosing “Use this template”. Applying it replaces the current pipeline configuration.', '此示例按固定行位置修改数据，只适用于七行合成订单。请先核对模板，再选择“使用此模板”；使用后会替换当前流水线配置。')}</p>}
+        {orderTemplate && <p role="status">{t('The exercise finds order 00125 by its key and checks that its amount and date are null before editing. Using the template replaces the current pipeline settings.', '演练按订单号定位 00125，并核对金额和日期均为空值后才修订。使用此模板会替换当前流水线设置。')}</p>}
         <Field label={t('Pipeline JSON', '流水线 JSON')}><textarea rows={12} value={textEditor} onChange={e => setTextEditor(e.target.value)} spellCheck={false} /></Field>
         <div className="tool-actions">
           <button onClick={() => { setTextEditor(undefined); setOrderTemplate(false); setNotice('') }}>{t('Close editor', '关闭编辑器')}</button>
@@ -2653,7 +2825,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
       <div className="tool-steps">
         {steps.map((step, index) => <details className="tool-step" key={index}>
           <summary>
-            <span><span className="tool-step-index">{index + 1}</span>{operationNames[step.op] || step.op}</span>
+            <span><span className="tool-step-index">{index + 1}</span>{step.op === 'edit_by_key' ? t('Edit by key', '按键编辑') : operationNames[step.op] || step.op}</span>
           </summary>
           <div className="tool-actions tool-step-actions">
             <button aria-label={t('Move up', '上移')} title={t('Move up', '上移')} disabled={index === 0} onClick={() => reorder(index, -1)}><ArrowUp size={14} /></button>
@@ -2663,7 +2835,9 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
           {operationNames[step.op] ? <StepForm step={step} dataset={projectedInputs[index]} datasets={datasets} t={t} onChange={next => changeStep(index, next)} /> : <pre className="tool-step-json">{JSON.stringify(step, null, 2)}</pre>}
         </details>)}
       </div>
-      {steps.length === 0 && <p className="tool-caption">{t('Add ordered processing steps or load an existing template.', '添加顺序执行的处理步骤，或载入已有模板。')}</p>}
+      {!steps.length && !currentResult?.dataset && (orderExercise
+        ? <button disabled={action.busy} onClick={() => void loadOrderExercise()}>{t('Load exercise template', '载入演练模板')}</button>
+        : <p className="tool-caption">{t('Add ordered processing steps or load an existing template.', '添加顺序执行的处理步骤，或载入已有模板。')}</p>)}
       <button onClick={() => setSteps([...steps, defaultStep('deduplicate', projectedOutput)])}><Plus size={15} />{t('Add step', '添加步骤')}</button>
     </Section>
     <Section title={t('Validation and output', '验证与输出')}>
@@ -2683,26 +2857,38 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
           <label className="tool-checkbox"><input type="checkbox" checked={config.output?.allow_lossy === true} onChange={event => updateOutput({allow_lossy: event.target.checked})} />{t('Accept conversion warnings', '接受转换警告')}</label>
         </div>
       </details>}
+      {currentResult && !currentResult.dataset && <>
+        <p className="tool-caption" role="status">{t(`Preview of ${dataset.name}, revision ${dataset.revision}.`, `正在预览 ${dataset.name} 的版本 ${dataset.revision}。`)}</p>
+        <KeyEditReview report={currentResult.report} t={t} />
+      </>}
       <div className="tool-actions tool-footer">
-        <button disabled={action.busy || Boolean(taskId.current) || invalidOutputPath} onClick={() => run(true)}>{t('Preview pipeline', '预览流水线')}</button>
-        <button className="primary" disabled={action.busy || Boolean(taskId.current) || invalidOutputPath || reviewed !== signature || !previewVersions || !steps.length} onClick={() => run(false)}><Play size={15} />{t('Apply pipeline', '应用流水线')}</button>
+        <button disabled={action.busy || Boolean(taskId.current) || invalidOutputPath || Boolean(orderExercise && !steps.length)} onClick={() => run(true)}>{t('Preview pipeline', '预览流水线')}</button>
+        <button className="primary" disabled={action.busy || Boolean(taskId.current) || invalidOutputPath || reviewed !== signature || !previewVersions || !steps.length || currentResult?.quality_gate?.passed === false} onClick={() => run(false)}><Play size={15} />{t('Apply pipeline', '应用流水线')}</button>
         {taskId.current && !action.busy && <button onClick={() => void resumeTask(taskId.current)}>{t('Check previous task', '查询上一次任务')}</button>}
       </div>
       {invalidOutputPath && <p className="tool-error" role="alert">{t('Enter a CLI output path.', '请输入 CLI 输出路径。')}</p>}
       <Status action={action} t={t} cancellable={cancellable && jobProgress?.state !== 'committing'} onCancel={cancelPipeline} />
       {action.busy && jobProgress && <p className="tool-caption" role="status">{t('Task progress', '任务进度')} · {jobProgress.progress}% · {pipelinePhase(jobProgress.phase, t)}</p>}
     </Section>
-    {result && <Section title={t('Pipeline result', '流水线结果')} actions={<>
-      <button onClick={() => saveJSON({ report: result.report, quality: result.quality, profile: result.profile, output_policy: result.output_policy }, 'pipeline-report.json')}><Download size={14} />{t('Export report', '导出报告')}</button>
-      {result.dataset && result.output_policy && <button disabled={action.busy} onClick={exportResult}><Download size={14} />{t('Export data', '导出数据')}</button>}
-      {deliveryTask && <button disabled={action.busy} onClick={() => void exportDelivery(deliveryTask)}><Download size={14} />{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
+    {currentResult && <Section title={t('Pipeline result', '流水线结果')} actions={<>
+      <button onClick={() => saveJSON({ report: currentResult.report, quality: currentResult.quality, profile: currentResult.profile, output_policy: currentResult.output_policy }, 'pipeline-report.json')}><Download size={14} />{t('Export report', '导出报告')}</button>
+      {currentResult.dataset && currentResult.output_policy && <button disabled={action.busy} onClick={exportResult}><Download size={14} />{t('Export data', '导出数据')}</button>}
+      {deliveryTask && <button ref={deliveryButton} disabled={action.busy} onClick={() => void exportDelivery(deliveryTask)}><Download size={14} />{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
+      {deliveryTask && onVerifyDelivery && <button onClick={event => onVerifyDelivery(event.currentTarget)}><ShieldCheck size={14} />{t('Verify delivery ZIP', '核验交付 ZIP')}</button>}
     </>}>
-      <ObjectTable value={result.report} t={t} />
-      {result.output_policy && <><p className="tool-caption">{t('Output settings saved with this run; the browser chooses the download location.', '以下输出设置随本次运行保存；下载位置由浏览器选择。')}</p><ObjectTable value={result.output_policy} t={t} /></>}
-      {result.preview && <DataTable result={result.preview} t={t} />}
-      {result.quality && <QualitySummary result={result.quality} t={t} />}
-      {result.quality_gate && <ObjectTable value={result.quality_gate} t={t} />}
-      {result.profile && <ProfileTable profile={result.profile} t={t} />}
+      {currentResult.dataset && <>
+        <p className="tool-caption" role="status">{t(
+          `Saved ${currentResult.dataset.name}, revision ${currentResult.dataset.revision} · ${currentResult.dataset.rows.toLocaleString()} rows.`,
+          `已保存 ${currentResult.dataset.name} 的版本 ${currentResult.dataset.revision} · ${currentResult.dataset.rows.toLocaleString()} 行。`,
+        )}</p>
+        <KeyEditReview report={currentResult.report} t={t} />
+      </>}
+      <ObjectTable value={currentResult.report} t={t} />
+      {currentResult.output_policy && <><p className="tool-caption">{t('Output settings saved with this run; the browser chooses the download location.', '以下输出设置随本次运行保存；下载位置由浏览器选择。')}</p><ObjectTable value={currentResult.output_policy} t={t} /></>}
+      {currentResult.preview && <DataTable result={currentResult.preview} t={t} />}
+      {currentResult.quality && <QualitySummary result={currentResult.quality} t={t} />}
+      {currentResult.quality_gate && <ObjectTable value={currentResult.quality_gate} t={t} />}
+      {currentResult.profile && <ProfileTable profile={currentResult.profile} t={t} />}
     </Section>}
   </>
 }

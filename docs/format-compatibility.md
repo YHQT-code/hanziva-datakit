@@ -1,16 +1,18 @@
 # File format compatibility
 
-This guide describes the behavior implemented by DataKit 0.2.0. The package requires Python 3.11 or later, and the release was tested with Python 3.11 and 3.12. When output could change a value or representation, the converter previews the selected format and lists warnings. Use Parquet when preserving inferred column types is the priority.
+This guide applies to the DataKit checkout that contains it. For an installed release, use the guide from its matching tag. The package requires Python 3.11 or later. When output could change a value or representation, the converter previews the selected format and lists warnings. Use Parquet when preserving inferred column types is the priority.
 
 | Format | Import | Export | Behavior and limits |
 | --- | --- | --- | --- |
 | CSV | Yes | Yes | The first row is the header. Encoding and delimiter detection are heuristics and can be overridden. Type inference can be disabled or individual CSV fields can be locked. In string columns, an unquoted empty field is read as null while a quoted empty field (`""`) is read as empty text. CSV has no universal convention for null tokens such as `NULL` or `NA`; these remain text unless the field is explicitly converted. |
 | TSV | Yes | Yes | Same behavior as CSV with a tab delimiter by default. A one-character ASCII delimiter can be selected for export. |
-| XLSX | Yes | Yes | Import selects one or more worksheets. Formula cells are read from cached values; DataKit does not recalculate formulas. Export writes a Data worksheet with strings stored as text. Excel supports at most 1,048,575 data rows, 16,384 columns and 32,767 characters per cell; split oversized row sets. Warnings identify values or names that may be shortened, removed, blanked or stored as text. |
+| XLSX | Yes | Yes | Import selects one or more worksheets. Formula cells are read from cached values; DataKit does not recalculate formulas. Each worksheet reports formula cells and blank or missing cached values, and requires explicit acceptance before importing. Caches can be stale. Export writes a Data worksheet with strings stored as text. Excel supports at most 1,048,575 data rows, 16,384 columns and 32,767 characters per cell; split oversized row sets. Warnings identify values or names that may be shortened, removed, blanked or stored as text. |
 | JSON | Yes | Yes | DataKit reads and writes row-oriented JSON arrays. Nested values are retained where supported by Polars. Decimal and binary exports use text representations; non-finite numbers become null. An empty dataset cannot carry its field schema in an empty JSON array. |
 | JSON Lines | Yes | Yes | One object per line. Nested values are retained where supported. Decimal and binary exports use text representations; non-finite numbers become null. |
 | Parquet | Yes | Yes | Preferred for preserving column types and nested values between DataKit operations. |
 | SQLite | Yes, read-only | No | Import selects one ordinary table. DataKit opens the source read-only and does not execute user-supplied SQL against it. WAL-mode databases require a standalone snapshot first, because uploading only the main file can omit committed rows. |
+
+XLSX error cells such as `#DIV/0!` and `#N/A` are reported separately from literal text with the same spelling. They are imported as text, or can become null under a type lock. Review and explicitly accept them for each affected worksheet; formula-cache acceptance is a separate decision.
 
 ## Import type locks
 
@@ -56,17 +58,19 @@ SQL CSV downloads distinguish null (unquoted empty field) from an empty string (
 
 ## 简体中文
 
-本页说明 DataKit 0.2.0 的格式行为。该版本要求 Python 3.11 或更高版本，发行验收使用了 Python 3.11 和 3.12。若导出可能改变值或表示方式，转换器会按目标格式预览并列出警告。需要尽量保留推断字段类型时，优先选择 Parquet。
+本页适用于包含此文档的 DataKit 源码版本。若已安装发行版，请查阅对应标签下的指南。软件要求 Python 3.11 或更高版本。若导出可能改变值或表示方式，转换器会按目标格式预览并列出警告。需要尽量保留推断字段类型时，优先选择 Parquet。
 
 | 格式 | 导入 | 导出 | 行为与限制 |
 | --- | --- | --- | --- |
 | CSV | 支持 | 支持 | 第一行作为表头。编码与分隔符自动识别属于启发式检测，可手动覆盖。可关闭类型识别或逐字段锁定类型。在文本字段中，未加引号的空字段读取为空值，带引号的空字段（`""`）读取为空字符串。CSV 没有统一的空值标记约定；`NULL`、`NA` 等默认仍作为文本。 |
 | TSV | 支持 | 支持 | 与 CSV 相同，默认使用制表符。导出时可选择一个 ASCII 字符作为分隔符。 |
-| XLSX | 支持 | 支持 | 导入时可选择多个工作表。公式读取缓存值，DataKit 不会重算公式。导出会创建名为 Data 的工作表，字符串以文本单元格写入。Excel 每张表最多 1,048,575 条数据行、16,384 列、每格 32,767 字符；超大行数可拆分。预览会提示可能被截短、删除、置空或改存为文本的内容。 |
+| XLSX | 支持 | 支持 | 导入时可选择多个工作表。公式读取缓存值，DataKit 不会重算公式。每个工作表都会提示公式及缓存为空或缺失的数量，导入前须明确接受；已有缓存也可能过期。导出会创建名为 Data 的工作表，字符串以文本单元格写入。Excel 每张表最多 1,048,575 条数据行、16,384 列、每格 32,767 字符；超大行数可拆分。预览会提示可能被截短、删除、置空或改存为文本的内容。 |
 | JSON | 支持 | 支持 | 读取和写入以记录数组表示的数据。Polars 支持的嵌套值会保留。Decimal 和二进制导出为文本表示；非有限数字写为 null。空数组无法保留字段 schema。 |
 | JSON Lines | 支持 | 支持 | 每行一个 JSON 对象。Polars 支持的嵌套值会保留。Decimal 和二进制导出为文本表示；非有限数字写为 null。 |
 | Parquet | 支持 | 支持 | 推荐用于保留字段类型和嵌套值。 |
 | SQLite | 支持，只读 | 不支持 | 选择普通数据表导入。DataKit 以只读方式打开来源，不执行用户提供的 SQL。WAL 模式需先生成独立快照，因为单独上传主文件可能遗漏已提交的记录。 |
+
+XLSX 错误单元格（如 `#DIV/0!` 和 `#N/A`）与同样拼写的普通文本分开提示。错误值作为文本导入，或在类型锁定后变为空值。每个受影响工作表都须核对并单独接受错误单元格；这与接受公式缓存是两个独立决定。
 
 ### 导入字段类型锁定
 

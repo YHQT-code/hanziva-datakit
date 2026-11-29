@@ -289,6 +289,11 @@
 .tool-step-actions button { padding: 5px 6px; min-height: 25px; }
 .tool-step[open] .tool-form { padding-top: 7px; }
 .tool-step-json { max-height: 260px; overflow: auto; margin: 0; }
+.tool-review { display: grid; gap: 10px; }
+.tool-review p { margin: 0; overflow-wrap: anywhere; }
+.tool-review button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.tool-key-edits { display: grid; gap: 8px; }
+.tool-key-edits h3 { margin: 0; font-size: 13px; }
 .tool-pipeline-output .tool-checkbox { min-height: 33px; }
 
 @media (max-width: 600px) {

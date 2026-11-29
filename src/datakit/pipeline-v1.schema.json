@@ -55,7 +55,7 @@
       "type": "object",
       "required": ["op"],
       "properties": {
-        "op": { "enum": ["deduplicate", "drop_missing", "fill_missing", "cast", "date", "trim", "upper", "lower", "strip_special", "replace", "mask", "rename", "drop", "merge_fields", "split", "outliers", "append", "join", "edit"] },
+        "op": { "enum": ["deduplicate", "drop_missing", "fill_missing", "cast", "date", "trim", "upper", "lower", "strip_special", "replace", "mask", "rename", "drop", "merge_fields", "split", "outliers", "append", "join", "edit", "edit_by_key"] },
         "column": { "type": "string" },
         "columns": { "type": "array", "items": { "type": "string" } },
         "keys": { "type": "array", "items": { "type": "string" } },
@@ -71,7 +71,7 @@
         "threshold": { "type": "number", "exclusiveMinimum": 0 },
         "min": { "anyOf": [{ "type": "number" }, { "type": "string", "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$" }] },
         "max": { "anyOf": [{ "type": "number" }, { "type": "string", "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$" }] },
-        "row": { "type": "integer", "minimum": 0 },
+        "row": { "type": "integer", "minimum": 0, "description": "Zero-based position for legacy edits. Use edit_by_key for pipelines that must survive row reordering." },
         "how": { "enum": ["inner", "left", "right", "full", "outer", "semi", "anti", "cross"] },
         "other_id": { "type": "string" },
         "binding": { "type": "string", "description": "Portable logical name for a secondary input; the CLI resolves it with --bind NAME=PATH and the workbench maps it to a dataset alias." },
@@ -79,7 +79,51 @@
         "selection": { "type": "string" },
         "input_options": { "$ref": "#/$defs/inputOptions", "description": "Import parsing options for this step's secondary input." }
       },
-      "additionalProperties": true
+      "additionalProperties": true,
+      "allOf": [{
+        "if": {
+          "required": ["op", "method"],
+          "properties": { "op": { "const": "deduplicate" }, "method": { "const": "reviewed" } }
+        },
+        "then": {
+          "required": ["decisions"],
+          "anyOf": [
+            { "required": ["keys"], "properties": { "keys": { "minItems": 1, "uniqueItems": true } } },
+            { "required": ["columns"], "properties": { "columns": { "minItems": 1, "uniqueItems": true } } }
+          ],
+          "properties": {
+            "decisions": {
+              "type": "array",
+              "description": "One decision per complete duplicate group, obtained from duplicate review.",
+              "items": {
+                "type": "object",
+                "required": ["group_sha256", "keep_sha256", "reason"],
+                "properties": {
+                  "group_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  "keep_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  "reason": { "type": "string", "minLength": 1, "maxLength": 1000 }
+                }
+              }
+            }
+          }
+        }
+      }],
+      "if": { "properties": { "op": { "const": "edit_by_key" } } },
+      "then": {
+        "required": ["column", "match", "expected", "value"],
+        "not": { "required": ["row"] },
+        "properties": {
+          "match": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "minLength": 1 },
+            "additionalProperties": { "type": ["string", "number", "boolean"] },
+            "description": "Typed key values. Exactly one record must match every field."
+          },
+          "expected": { "type": ["string", "number", "boolean", "null"], "description": "Expected typed value of the target cell. Null matches only null." },
+          "value": { "type": ["string", "number", "boolean", "null"] }
+        }
+      }
     },
     "rule": {
       "type": "object",

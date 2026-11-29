@@ -2,7 +2,7 @@
 
 Use [`examples/import_edge_cases.csv`](../examples/import_edge_cases.csv) to inspect import behavior without customer data.
 
-For the commands below, put the [CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) in the same folder and open a terminal in that folder. If you have the source checkout, use its `examples` folder instead. Save `quality.json` in that folder too, or use its full path with `--rules`.
+For the commands below, use the [CSV](../examples/import_edge_cases.csv) and [pipeline JSON](../examples/import_edge_cases.pipeline.json) from the same checkout or release tag as this guide. Put both files in one folder and open a terminal there. Save `quality.json` in that folder too, or use its full path with `--rules`. The new template requires an engine that supports `edit_by_key`. With v0.3.4, use [the tagged walkthrough](https://github.com/YHQT-code/hanziva-datakit/blob/v0.3.4/docs/edge-case-walkthrough.md) and keep the sample rows in their original order.
 
 In **Import data**, lock `order_id` and `description` to text, `amount` to exact decimal, `is_active` to boolean, and `event_date` to date. Select **Compare source and parsed values** and review the type-conversion warnings before importing. The comparison shows physical lines or worksheet rows when available, and falls back to record numbers when source lines cannot be matched.
 
@@ -28,7 +28,7 @@ The command checks the original file's SHA-256, applies the recorded import opti
 
 ### Run the same pipeline in the workbench and CLI
 
-With the imported dataset selected, open **Pipelines** and use **Load JSON** to load [`examples/import_edge_cases.pipeline.json`](../examples/import_edge_cases.pipeline.json). Choose **Parquet** under **Output format**, preview the pipeline, apply it, and select **Export data**. The pipeline supplies two synthetic corrections for order `00125`. Undo shows the imported version again.
+On an empty workbench, select **Start seven-order exercise**. Review the import preview and import the file. Select **Continue exercise**, then **Preview pipeline**. The preview lists the two fields to change for `00125`, with the current and proposed values. Apply the pipeline and select **Download delivery ZIP**. To use a separate dataset, open **Pipelines**, load this checkout's template with **Load JSON**, and select **Parquet** for a standalone export. Undo shows the imported version again.
 
 From the folder containing both example files, the CLI reads the same CSV and field settings. The fixture's template accepts its known conversion failures and reports them. Choose a new output file for the second command.
 
@@ -39,17 +39,19 @@ datakit run import_edge_cases.pipeline.json --output ./import-edge-cases.cleaned
 
 Both previews show seven rows and a score of 98.37 against the minimum of 90. Order `00125` has amount `0.25` and date `2026-11-03`. In the resulting Parquet file, order `00126` still has the exact amount `99999999999999999999.99` and an empty description. Order `00124` still has a null description. The original CSV remains available for another import.
 
-In **Data browser**, select the corrected amount or date of order `00125`. In **Field review**, choose **View previous snapshot value** to see the parsed null alongside the corrected value without undoing the work. Use the import preview to see the literal source value. The snapshot comparison is available for edits and other supported cell updates that preserve row and field identity. Operations such as deduplication and joins require a comparison by key.
+Swapping the records for `00125` and `00126` keeps the same corrections. A missing or duplicate target, or a change to either expected parsed value, stops the pipeline before it saves a result. Use Undo or re-import the sample before applying the template again.
+
+In **Data browser**, select the corrected amount or date of order `00125`. In **Field review**, choose **View previous snapshot value** to see the parsed null alongside the corrected value without undoing the work. Expand **Compare original file** and select the original CSV to see the original value, imported value, and file line. DataKit checks its SHA-256 and confirms row alignment before displaying the result. Excel source values use cached worksheet values. Source and snapshot review support operations that preserve row and field identity. Operations such as deduplication and joins require a comparison by key.
 
 For delivery with a verification manifest, use `datakit run import_edge_cases.pipeline.json --delivery orders-delivery.zip`, or choose **Download delivery ZIP** after applying the pipeline. The ZIP contains the data file and `manifest.json` with row counts, input identity, template and quality-rule digests, and the SHA-256 of the data file.
 
-The recipient can open **Verify delivery ZIP** in the workspace menu or run `datakit verify-delivery orders-delivery.zip`. Verify that the Parquet result reports seven rows and that its saved field types and SHA-256 match the manifest. If the sender provided an output SHA-256 separately, enter it in the dialog or use `--expected-output-sha256`. The source identifiers and rule digests shown in the manifest describe the run that produced the package.
+The recipient can open **Verify delivery ZIP** from the result or workspace menu, or run `datakit verify-delivery orders-delivery.zip`. Verify that the Parquet result reports seven rows and that its saved field types and SHA-256 match the manifest. If the sender provided an output SHA-256 separately, enter it in the dialog or use `--expected-output-sha256`. The source identifiers and rule digests shown in the manifest describe the run that produced the package.
 
 ## 简体中文
 
 可用 [`examples/import_edge_cases.csv`](../examples/import_edge_cases.csv) 查看导入边界行为；文件不含客户数据。
 
-运行下面的命令前，请将[订单 CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) 和[流水线 JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) 放在同一个文件夹，并在该文件夹打开终端。如果使用源码，则进入其中的 `examples` 文件夹。质量报告 `quality.json` 也放在该文件夹；否则请在 `--rules` 后填写报告的完整路径。
+运行下面的命令前，请使用本指南所在源码版本或发行标签对应的[订单 CSV](../examples/import_edge_cases.csv) 和[流水线 JSON](../examples/import_edge_cases.pipeline.json)。将两个文件放在同一文件夹，并在其中打开终端。质量报告 `quality.json` 也放在该文件夹，或在 `--rules` 后填写报告的完整路径。新模板需要支持 `edit_by_key` 的引擎。使用 v0.3.4 时，请按[该版本的教程](https://github.com/YHQT-code/hanziva-datakit/blob/v0.3.4/docs/edge-case-walkthrough.md)操作，保持示例的原始行顺序。
 
 在**导入数据**中，将 `order_id` 和 `description` 锁定为文本，`amount` 锁定为精确小数，`is_active` 锁定为布尔值，`event_date` 锁定为日期。勾选**并列核对源值与解析值**，导入前检查类型转换警告。能对齐源文件时表格显示文件行或工作表行，其他情况显示记录序号。
 
@@ -75,7 +77,7 @@ datakit validate import_edge_cases.csv --rules quality.json --reproduce-report -
 
 ### 在工作台和命令行运行同一模板
 
-选中已导入的数据集，打开**处理流水线**，用**载入 JSON**载入 [`examples/import_edge_cases.pipeline.json`](../examples/import_edge_cases.pipeline.json)。将**输出格式**选为 **Parquet**，预览、应用流水线，再选择**导出数据**。模板给合成订单 `00125` 补上两个示例值。可用撤销回到导入后的版本。
+在空工作区选择**开始七行订单演练**，核对导入预览并导入。点击**继续演练**，再点**预览流水线**。预览列出订单 `00125` 的两个字段及改动前后的值。应用后点击**下载交付 ZIP**。若要对已导入的数据单独运行，在**处理流水线**里用**载入 JSON**选择同版本模板，将**输出格式**选为 **Parquet** 即可单独导出。可用撤销回到导入后的版本。
 
 在存放两个示例文件的文件夹中运行下面的命令。CLI 会读取同一份 CSV 和字段设置，并报告模板已接受的转换失败。第二条命令需指定一个新文件。
 
@@ -86,8 +88,10 @@ datakit run import_edge_cases.pipeline.json --output ./import-edge-cases.cleaned
 
 两边预览均为 7 行，质量分 98.37，通过 90 分门槛。订单 `00125` 的金额变为 `0.25`，日期为 `2026-11-03`。导出的 Parquet 中，订单 `00126` 仍保留精确金额 `99999999999999999999.99` 和空字符串描述，`00124` 的描述仍为空值。原始 CSV 可用于再次导入。
 
-在**数据浏览**中选中订单 `00125` 修正后的金额或日期，再在**字段核对**中点**查看上个快照的值**，可并列查看解析后的空值和修正值，无需撤销。文件中的原始文本可在导入预览中查看。快照核对适用于保留行和字段对应关系的编辑和部分清洗操作。去重和关联前后的记录请按键比较。
+交换 `00125` 和 `00126` 的位置，修正结果保持一致。目标不存在、重复或任一预期解析值已改变时，流水线会在保存前停止。要再次应用，请先撤销上一轮修订，或重新导入示例。
+
+在**数据浏览**中选中订单 `00125` 修正后的金额或日期，再在**字段核对**中点**查看上个快照的值**，可并列查看解析后的空值和修正值，无需撤销。展开**核对原文件**并选择原始 CSV，可查看原值、导入后的值和文件行号。DataKit 会先核对 SHA-256 和行位置。Excel 显示工作表缓存值。原文件和快照核对适用于保留行和字段对应关系的编辑和部分清洗操作。去重和关联前后的记录请按键比较。
 
 需要交付清单时，可运行 `datakit run import_edge_cases.pipeline.json --delivery orders-delivery.zip`，也可应用流水线后选择**下载交付 ZIP**。ZIP 同时包含输出文件和 `manifest.json`，列明行数、输入标识、模板与质量规则摘要及输出文件 SHA-256。
 
-接收方可在工作区菜单打开**核验交付 ZIP**，或者运行 `datakit verify-delivery orders-delivery.zip`。确认 Parquet 结果有 7 行、文件内的字段类型和 SHA-256 均与清单一致。如果发送方另外提供了输出 SHA-256，可以在工作台输入该值，或使用 `--expected-output-sha256`。清单中的输入标识和规则摘要用于追溯产生这份交付的运行记录。
+接收方可在流水线结果或工作区菜单打开**核验交付 ZIP**，或者运行 `datakit verify-delivery orders-delivery.zip`。确认 Parquet 结果有 7 行、文件内的字段类型和 SHA-256 均与清单一致。如果发送方另外提供了输出 SHA-256，可以在工作台输入该值，或使用 `--expected-output-sha256`。清单中的输入标识和规则摘要用于追溯产生这份交付的运行记录。

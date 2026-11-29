@@ -7,8 +7,10 @@ from datetime import date, datetime, time
 from typing import Any
 
 import polars as pl
+import polars.selectors as cs
 
 from .decimal_values import decimal_value_and_bounds
+from .duplicate_review import reviewed_removals
 from .limits import MAX_PROCESSING_BYTES, ProcessingLimit
 from .temporal_values import duration_nanoseconds, present_temporals, temporal_nanoseconds
 
@@ -23,6 +25,7 @@ _DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y%m%d")
 _DATETIME_FORMATS = ("%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y/%m/%d %H:%M:%S%.f")
 _TRUE = ("true", "1", "yes", "y", "on")
 _FALSE = ("false", "0", "no", "n", "off")
+_MAX_JSON_INTEGER = 2**53 - 1
 
 
 def _text(value: Any, name: str, *, allow_empty: bool = False) -> str:
@@ -152,6 +155,67 @@ def _literal(value: Any, dtype: pl.DataType) -> pl.Expr:
     return expr if dtype == pl.Null else expr.cast(dtype)
 
 
+def _safe_json_integer(value: Any) -> bool:
+    return type(value) is int and abs(value) <= _MAX_JSON_INTEGER
+
+
+def _edit_guard(name: str, value: Any, dtype: pl.DataType) -> pl.Expr:
+    column = cs.by_name(name).as_expr()
+    if value is None:
+        return column.is_null()
+    if dtype.is_integer():
+        compatible = _safe_json_integer(value) or (
+            isinstance(value, str) and re.fullmatch(r"0|-?[1-9][0-9]*", value)
+        )
+    elif dtype.is_decimal():
+        compatible = isinstance(value, str) or _safe_json_integer(value)
+    elif dtype.is_float():
+        # Compare at Float64 precision so a threshold cannot round down to a
+        # different stored Float32 value or a large integer to a different key.
+        if type(value) in (int, float) and -math.inf < value < math.inf and float(value) == value:
+            return column.cast(pl.Float64).eq(float(value))
+        compatible = False
+    elif dtype == pl.Boolean:
+        compatible = type(value) is bool
+    else:
+        compatible = isinstance(value, str) and dtype.base_type() in {
+            pl.String, pl.Categorical, pl.Enum, pl.Date, pl.Datetime, pl.Time, pl.Duration,
+        }
+    if not compatible:
+        raise ValueError(f"Edit by key requires a value matching the type of {name!r} ({dtype}).")
+    return column.eq(_literal(value, dtype))
+
+
+def _matched_edit_row(frame: pl.DataFrame, step: Mapping[str, Any], column: str) -> int:
+    match = step.get("match")
+    if not isinstance(match, dict) or not match or "row" in step or any(value is None for value in match.values()):
+        raise ValueError("Edit by key requires a nonempty match of fields to non-null values and no row index.")
+    if "expected" not in step:
+        raise ValueError("Edit by key requires the expected old value, including null when the cell is null.")
+    names = _check_columns(frame, [_text(name, "match") for name in match])
+    label = ", ".join(f"{name}={match[name]!r}" for name in names)
+    guards = [_edit_guard(name, match[name], frame.schema[name]) for name in names]
+    hits = frame.select(pl.all_horizontal(guards).fill_null(False)).to_series()
+    count = hits.sum()
+    if count != 1:
+        raise ValueError(f"Edit by key needs exactly one record for {label}. Found {count}.")
+    row = hits.arg_true().item()
+    expected = _edit_guard(column, step["expected"], frame.schema[column])
+    if frame.slice(row, 1).select(expected).item() is not True:
+        raise ValueError(f"Edit by key found an unexpected old value in {column!r} for {label}.")
+    return row
+
+
+def _keyed_replacement(value: Any, dtype: pl.DataType) -> pl.Expr:
+    if type(value) not in (str, int, float, bool, type(None)) or type(value) is float and not math.isfinite(value):
+        raise ValueError("Edit by key requires a scalar new value.")
+    if value is not None and dtype.is_decimal() and not (isinstance(value, str) or _safe_json_integer(value)):
+        raise ValueError("Quote exact decimals in edits by key to preserve all digits.")
+    if dtype.is_integer() and type(value) in (int, float) and abs(value) > _MAX_JSON_INTEGER:
+        raise ValueError("Quote large integers in edits by key to preserve all digits.")
+    return _literal(value, dtype)
+
+
 def _date_value(expr: pl.Expr, dtype: pl.DataType, target: Any, pattern: str | None) -> pl.Expr:
     if dtype in (pl.Date, pl.Datetime):
         return expr.cast(target)
@@ -166,14 +230,27 @@ def _date_value(expr: pl.Expr, dtype: pl.DataType, target: Any, pattern: str | N
 
 
 def _deduplicate(
-    frame: pl.DataFrame, step: Mapping[str, Any], removed_examples: list[dict] | None = None
+    frame: pl.DataFrame, step: Mapping[str, Any], removed_examples: list[dict] | None = None, *, check_cancel=None,
 ) -> tuple[pl.DataFrame, int, dict]:
     names = (
         _check_columns(frame, _names(step["keys"], "keys"))
         if step.get("keys")
         else _selected(frame, step, all_fields=True)
     )
-    method = _method(step, "first", ("first", "last", "none", "detect"))
+    method = _method(step, "first", ("first", "last", "none", "detect", "reviewed"))
+    if method == "reviewed":
+        if not (step.get("keys") or step.get("columns")):
+            raise ValueError("Choose duplicate review key fields explicitly.")
+        removed, stats = reviewed_removals(frame, names, step.get("decisions"), check_cancel)
+        if removed_examples is not None and removed:
+            positions = sorted(removed)[:5]
+            values = present_temporals(frame[positions], nested=True, duration=True, all_durations=True)
+            removed_examples.extend({"source_row": position + 1, "values": row}
+                                    for position, row in zip(positions, values.iter_rows(named=True), strict=True))
+        index_type = pl.get_index_type()
+        excluded = pl.Series(removed, dtype=index_type)
+        result = frame.filter(~pl.int_range(pl.len(), dtype=index_type).is_in(excluded.implode())) if removed else frame
+        return result, len(removed), stats | {"removed": len(removed)}
     if not names:
         return frame, 0, {"duplicates": 0, "duplicate_rows": 0}
     if method == "detect":
@@ -564,7 +641,7 @@ def transform(
     result = frame
     try:
         if op == "deduplicate":
-            result, affected, stats = _deduplicate(frame, step, removed_examples)
+            result, affected, stats = _deduplicate(frame, step, removed_examples, check_cancel=check_cancel)
         elif op == "drop_missing":
             names = _selected(frame, step, all_fields=True)
             method = _method(step, "any", ("any", "all"))
@@ -606,15 +683,27 @@ def transform(
                 warnings.append("The right-side join key contains duplicate values; matching rows may multiply.")
             if op == "join" and combine_stats["amplifies_rows"]:
                 warnings.append(f"The join produces {result.height} rows from {frame.height}; review the row increase before applying.")
-        elif op == "edit":
+        elif op in ("edit", "edit_by_key"):
             name = _single(frame, step)
-            row = step.get("row")
+            by_key = op == "edit_by_key"
+            row = _matched_edit_row(frame, step, name) if by_key else step.get("row")
             if isinstance(row, bool) or not isinstance(row, int) or not 0 <= row < frame.height:
                 raise ValueError("The row index is outside the dataset.")
             if "value" not in step:
                 raise ValueError("Provide the new cell value.")
-            expr = pl.when(pl.int_range(pl.len()) == row).then(_literal(step["value"], frame.schema[name])).otherwise(pl.col(name))
+            value = step["value"]
+            dtype = frame.schema[name]
+            replacement = _keyed_replacement(value, dtype) if by_key else _literal(value, dtype)
+            column = cs.by_name(name).as_expr()
+            expr = pl.when(pl.int_range(pl.len()) == row).then(replacement).otherwise(column)
             result, affected = _update(frame, {name: expr}, changed_examples=changed_examples)
+            if by_key:
+                before = present_temporals(frame.slice(row, 1).select(column), nested=True, duration=True, all_durations=True)
+                after = present_temporals(result.slice(row, 1).select(column), nested=True, duration=True, all_durations=True)
+                stats["edit_by_key"] = {
+                    "match": step["match"], "column": name, "record": row + 1,
+                    "before": before.item(), "after": after.item(),
+                }
         else:
             raise ValueError(f"Unsupported cleaning operation: {op!r}.")
     except (pl.exceptions.PolarsError, TypeError, OverflowError) as exc:

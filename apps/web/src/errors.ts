@@ -1,6 +1,31 @@
 import type { Lang } from './client'
 
 const known: Record<string, string> = {
+  'The current row cannot be aligned with the original import.': '当前记录无法与原始导入行可靠对齐，请通过键值对比核对。',
+  'Source cell review requires a recorded CSV, TSV, or Excel import.': '核对原值需要有来源记录的 CSV、TSV 或 Excel 导入。',
+  'The original file records could not be aligned with the import.': '原文件记录无法与导入数据可靠对齐。',
+  'The original worksheet row could not be located.': '无法定位原工作表中的记录。',
+  'The comparison replay plan is incomplete or invalid.': '对比回执的复算步骤不完整或无效。',
+  'The comparison replay plan exceeds the receipt size limit.': '对比复算步骤超出回执大小上限。',
+  'A recorded pipeline no longer passes its quality gate.': '按回执重跑的流水线未达到质量门槛。',
+  'A supplied source file SHA-256 does not match the receipt.': '所选原始文件的 SHA-256 与回执不一致。',
+  'Reproduction requires two original import snapshots with recorded provenance.': '这份回执需要两侧原始导入快照及其来源记录才能复算。',
+  'Original files exceed the comparison replay size limit.': '原始文件合计超出对比复算上限。',
+  'Comparison replay inputs exceed the processing size limit.': '对比复算输入超出处理大小上限。',
+  'Choose duplicate review key fields explicitly.': '请明确选择重复记录的复核键字段。',
+  'Choose distinct duplicate review key fields.': '请选择不同的重复记录复核键字段。',
+  'Choose a valid duplicate review page.': '请选择有效的复核页。',
+  'The selected duplicate group is out of range.': '所选重复组已超出范围。',
+  'Provide a list of duplicate review decisions.': '请提供重复记录复核决定。',
+  'Every duplicate decision needs valid group and retained record fingerprints.': '每项决定均需指定有效的重复组及保留记录指纹。',
+  'Every duplicate decision needs a reason of 1 to 1000 characters.': '每项决定均需记录 1 至 1000 个字符的保留依据。',
+  'Provide only one decision per duplicate group.': '每个重复组只能有一项决定。',
+  'Some approved duplicate groups are no longer present. Review the current input.': '部分已确认的重复组已变化，请复核当前输入。',
+  'Edit by key requires a nonempty match of fields to non-null values and no row index.': '按键编辑需要至少一个非空值的键字段，且不能指定行位置。',
+  'Edit by key requires the expected old value, including null when the cell is null.': '按键编辑需要指定预期旧值。预期为空值时请填写 null。',
+  'Edit by key requires a scalar new value.': '按键编辑的新值须为文本、数值、布尔值或空值。',
+  'Quote exact decimals in edits by key to preserve all digits.': '按键编辑时，请把精确小数写为带引号的文本以保留所有数字。',
+  'Quote large integers in edits by key to preserve all digits.': '按键编辑时，请把大整数写为带引号的文本以保留所有数字。',
   'Provide up to 20 comparison filters.': '最多可使用 20 个对比筛选条件。',
   'Each comparison filter needs a field and an operator.': '每个对比筛选都需要字段和运算符。',
   'Comparison filter fields must have the same name and compatible types in both datasets.': '对比筛选字段在两个数据集中的名称必须相同，类型必须兼容。',
@@ -186,6 +211,19 @@ const known: Record<string, string> = {
   'Two analysis or comparison tasks are already running. Retry when one finishes.': '已有两个分析或对比任务在运行，请等待其中一项完成后重试。',
   'Comparison cancelled.': '对比已取消。',
   'Numeric comparison tolerance must be a finite, non-negative number': '数字比较容差必须是有限的非负数。',
+  'Provide up to 100 field-specific comparison tolerances.': '最多可设置 100 个字段容差。',
+  'Excel formulas use cached values. Review the formula warnings and explicitly accept the cached values before import.': 'Excel 公式使用缓存值。导入前请检查公式警告并明确接受缓存值。',
+  'Formula cache acceptance must be a boolean.': '公式缓存接受状态必须是布尔值。',
+  'Excel warning acceptance must be a boolean.': 'Excel 警告接受状态必须是布尔值。',
+  'Excel error cells need review. Explicitly accept them before import.': '请检查 Excel 错误单元格并在导入前明确接受。',
+  'This comparison change encoding version is not supported.': '不支持此对比明细编码版本。',
+  'Choose a valid comparison input schema JSON.': '请选择有效的对比输入字段类型 JSON。',
+  'The comparison input schema digest is invalid.': '对比输入字段类型摘要无效。',
+  'The input schemas do not match the receipt digest.': '输入字段类型与回执中的摘要不一致。',
+  'This receipt does not record an input schema digest.': '此回执没有记录输入字段类型摘要。',
+  'Comparison export receipt exceeds the size limit. Use shorter field names or filters.': '对比导出回执超过大小限制，请使用较短的字段名或筛选条件。',
+  'Provide units only for field-specific tolerances, with 1–64 printable characters each.': '只能为已设置容差的字段填写单位，每个单位须为 1–64 个可显示字符。',
+  'Each tolerance unit must contain 1–64 printable characters.': '每个容差单位须为 1–64 个可显示字符。',
   'Select the new cell value.': '请输入新的单元格值。',
   'The row index is outside the dataset.': '行索引超出数据集范围。',
   'Refresh the dataset before applying a change.': '请先刷新数据集再应用更改。',
@@ -311,6 +349,18 @@ export function localizeError(message: string, lang?: Lang): string {
   if (match) return `${match[1] === 'Join' ? '关联' : '追加'}预计生成 ${match[2]} 行、${match[3]} 个字段，超过处理上限。请减小输入；关联时也可先对键去重。`
   match = message.match(/^Step (\d+): (.+)$/)
   if (match) return `第 ${match[1]} 步：${localizeError(match[2], language)}`
+  match = message.match(/^Choose all original files recorded in the receipt: (.+)$/)
+  if (match) return `请选择回执中的全部原始文件，尚缺 ${match[1]}。`
+  match = message.match(/^Duplicate candidates at input record (\d+) need review\.$/)
+  if (match) return `请复核从输入记录 ${match[1]} 开始的重复候选记录。`
+  match = message.match(/^The approved duplicate at input record (\d+) is no longer present\.$/)
+  if (match) return `输入记录 ${match[1]} 所在的重复组中，已找不到确认保留的记录。`
+  match = message.match(/^Edit by key needs exactly one record for (.*)\. Found (\d+)\.$/)
+  if (match) return `按键编辑要求 ${match[1]} 恰好匹配 1 条记录，实际匹配 ${match[2]} 条。`
+  match = message.match(/^Edit by key found an unexpected old value in (.*) for (.*)\.$/)
+  if (match) return `记录 ${match[2]} 的字段 ${match[1]} 与预期旧值不符。`
+  match = message.match(/^Edit by key requires a value matching the type of (.*) \((.*)\)\.$/)
+  if (match) return `按键编辑要求所给值与字段 ${match[1]} 的类型（${match[2]}）一致。`
   match = message.match(/^Query limit must be between 1 and ([\d,]+) rows\.$/)
   if (match) return `查询行数限制必须介于 1 到 ${match[1]} 行。`
   match = message.match(/^SQL export exceeds the ([\d,]+)-row limit\. Narrow the query and retry\.$/)
@@ -467,6 +517,8 @@ export function localizeError(message: string, lang?: Lang): string {
   if (match) return `未知导入选项：${match[1]}。`
   match = message.match(/^(selection|encoding|delimiter) must be (text|one character)\.$/)
   if (match) return `${match[1]} 必须为${match[2] === 'text' ? '文本' : '单个字符'}。`
+  match = message.match(/^Comparison tolerance field (.*) must be a shared numeric non-key field\.$/)
+  if (match) return `容差字段 ${match[1]} 必须是两份输入共有的数值非键字段。`
   match = message.match(/^Invalid comparison JSON on line (\d+)\.$/)
   if (match) return `第 ${match[1]} 行不是有效的对比 JSON。`
   match = message.match(/^Invalid comparison change type on line (\d+)\.$/)

@@ -14,16 +14,16 @@ For a SQLite database in WAL mode, first run `datakit snapshot-sqlite /path/to/s
 
 ### Install the public preview
 
-Download the wheel and its SHA-256 file from the [v0.3.4 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.4). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
+Download the wheel and its SHA-256 file from the [v0.4.0 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.4.0). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.4-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.4.0-py3-none-any.whl
 datakit serve
 ```
 
-Use `shasum -a 256 hanziva_datakit-0.3.4-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.4-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.4-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
+Use `shasum -a 256 hanziva_datakit-0.4.0-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.4.0-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.4.0-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
 
-Open the [local workbench](http://127.0.0.1:18765). The sidebar’s **Seven-order exercise** can import the bundled synthetic orders with tutorial field types preset. In **Pipelines**, choose **Review order exercise template**, inspect its fixed-row edits, and choose **Use this template**. The matching pipeline can also be downloaded locally. Alternatively, download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) into the same folder, then follow the [order walkthrough](docs/edge-case-walkthrough.md). For its CLI commands, open a terminal in that folder.
+Open the [local workbench](http://127.0.0.1:18765) and follow the seven-order walkthrough linked on the release page. Use the CSV and template from the installed release; the exercise identifies records by key and checks their expected values before editing.
 
 ### Build from source
 
@@ -36,9 +36,9 @@ python -m pip install -e .
 datakit serve
 ```
 
-Open [the local workbench](http://127.0.0.1:18765). The first visit loads a synthetic retail sample. Use **Import data** or drop files onto the window. Use `--port 18766` if the default port is in use, or `--workspace PATH` to select the storage directory.
+Open [the local workbench](http://127.0.0.1:18765). In an empty workspace, import your own files or choose **Start seven-order exercise** and follow [this checkout’s walkthrough](docs/edge-case-walkthrough.md). Use `--port 18766` if the default port is in use, or `--workspace PATH` to select the storage directory.
 
-For an isolated Python environment, substitute `uv sync` and `uv run datakit serve`. To build an installable wheel with bundled frontend assets, build the web app first and run `uv build --wheel`. Docker users can run `docker compose up --build` and open the same loopback address. The [v0.3.3 public preview](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.3) includes a wheel and SHA-256 checksum. Its [release verification](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46297174901) covered Python 3.11 and 3.12 on Ubuntu, macOS and Windows. Independent user and screen reader trials remain outstanding.
+For an isolated Python environment, substitute `uv sync` and `uv run datakit serve`. To build an installable wheel with bundled frontend assets, build the web app first and run `uv build --wheel`. Docker users can run `docker compose up --build` and open the same loopback address. See the public preview linked above for its Python and operating-system verification and trial status.
 
 ## Workflows
 

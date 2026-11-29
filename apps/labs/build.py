@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 from shutil import copyfile
 from string import Template
+from subprocess import run
 from tempfile import TemporaryDirectory
 from threading import Event
 from urllib.parse import urlsplit
@@ -26,12 +27,14 @@ ROOT = HERE.parents[1]
 EXAMPLES = ROOT / 'examples'
 FIXTURE = 'import_edge_cases.csv'
 PIPELINE = 'import_edge_cases.pipeline.json'
+BENCHMARK = ROOT / 'output/benchmark/2026-11-28-macos-arm64-v4.json'
 CONVERSION_INPUTS = ('reconciliation_previous.csv', 'reconciliation_current.csv')
 RECONCILIATION_FILES = (
     *CONVERSION_INPUTS, 'reconciliation_duplicate.csv',
     'monthly_orders_previous.csv', 'monthly_orders_current.csv', 'monthly_customers.xlsx',
     'monthly_reconciliation.pipeline.json',
 )
+MONTHLY_PREVIOUS_PIPELINE = 'monthly_reconciliation_previous.pipeline.json'
 
 
 def build_demo():
@@ -50,6 +53,7 @@ def build_demo():
         ],
         'score': report['quality']['score'],
         'minimumScore': report['quality_gate']['minimum_score'],
+        'keyedEdits': all(step['op'] == 'edit_by_key' for step in config['steps']),
     }
 
 
@@ -126,7 +130,9 @@ def project_identity(args, parser):
         return {
             'robots': '<meta name="robots" content="noindex">',
             'project_status': '本地预览',
+            'case_version': f'本地构建 v{__version__}',
             'release_links': '<p>公开发行链接将在发布后提供。可先运行下方合成订单示例。</p>',
+            'tutorial_link': '',
             'maintainer_links': '<p>项目维护 · HANZIVA Labs</p>',
             'contact_link': '',
         }
@@ -152,6 +158,17 @@ def project_identity(args, parser):
     if contact is not None and (not isinstance(contact, str)
                                 or not re.fullmatch(r'[a-zA-Z0-9._+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}', contact)):
         parser.error('Use a valid Labs technical contact address.')
+    # The site can change independently. Product code and downloadable case
+    # files must match the ref visitors will install or check out.
+    git_ref = f'refs/tags/{tag}' if tag else revision
+    checked = run(
+        ['git', 'diff', '--quiet', git_ref, '--', 'pyproject.toml', 'src/datakit', 'examples'],
+        cwd=ROOT, capture_output=True,
+    )
+    if checked.returncode == 1:
+        parser.error(f'DataKit source or examples differ from {git_ref}. Build from the linked product revision.')
+    if checked.returncode:
+        parser.error(f'Could not verify {git_ref} in the local Git checkout. Fetch the referenced tag or commit.')
     repository = escape(repository.rstrip('/'))
     ref = escape(tag or revision)
     release = (f'<a class="button primary" href="{repository}/releases/tag/{ref}">下载发行版与校验值</a>'
@@ -161,6 +178,7 @@ def project_identity(args, parser):
     return {
         'robots': '',
         'project_status': '公开预览' if tag else '源码公开',
+        'case_version': ref if tag else f'源码 {ref[:7]}（v{__version__}）',
         'release_links': (
             f'{release} <a href="{repository}/tree/{ref}">查看对应版本源码</a> '
             f'<a href="{repository}/blob/{ref}/docs/troubleshooting.md">安装与恢复</a>'
@@ -170,6 +188,7 @@ def project_identity(args, parser):
             f'<a href="{repository}/issues">公开问题</a> '
             f'<a href="{repository}/security/advisories/new">私密安全报告</a>'
         ),
+        'tutorial_link': f'<a href="{repository}/blob/{ref}/docs/edge-case-walkthrough.md">查看对应版本的完整教程</a>',
         'contact_link': contact_link,
     }
 
@@ -187,12 +206,30 @@ def main():
             f'({source_version}). Install the matching checkout before building the project page.'
         )
     identity = project_identity(args, parser)
-    data = json.dumps(build_demo(), ensure_ascii=False, allow_nan=False).replace('<', '\\u003c')
+    demo = build_demo()
+    data = json.dumps(demo, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c')
     args.destination.mkdir(parents=True, exist_ok=True)
     scatter = build_scatter(args.destination / 'scatter_orders.csv')
     summary = scatter['fulfilled']
+    benchmark = json.loads(BENCHMARK.read_text(encoding='utf-8'))['scenarios']['narrow']
+    reviewed_monthly = (EXAMPLES / MONTHLY_PREVIOUS_PIPELINE).is_file()
+    previous_pipeline = (MONTHLY_PREVIOUS_PIPELINE if reviewed_monthly
+                         else 'monthly_reconciliation.pipeline.json --input monthly_orders_previous.csv')
     page = Template((HERE / 'index.html').read_text(encoding='utf-8')).substitute(
-        identity | build_conversion(args.destination), demo=data, version=escape(__version__),
+        identity | build_conversion(args.destination), demo=data,
+        benchmark_version=escape(benchmark['environment']['datakit']),
+        repair_instructions=(
+            '模板按订单号定位 00125，核对解析后的金额和日期均为空值后再修正。'
+            if demo['keyedEdits'] else '此版本的模板按行位置修正，只适用于本页未改动的 CSV。'
+        ),
+        monthly_process=(
+            '本月流水线根据已确认的候选内容保留 00124 的付款记录。'
+            if reviewed_monthly else '此版本依赖样例的原始行顺序。'
+        ),
+        monthly_previous_download=(
+            f'<a class="touch" href="{MONTHLY_PREVIOUS_PIPELINE}" download>上月流水线 JSON</a>' if reviewed_monthly else ''
+        ),
+        monthly_previous_command=f'datakit run {previous_pipeline} --output previous.parquet',
         scatter=json.dumps(scatter, allow_nan=False, separators=(',', ':')),
         scatter_summary=(f'合成订单共 {summary["sourceRows"]:,} 行。已完成订单匹配 {summary["matchedRows"]:,} 行，'
                          f'其中 {summary["eligibleRows"]:,} 对值可绘制，图中显示 {summary["sampleRows"]:,} 个样点。'),
@@ -202,8 +239,10 @@ def main():
         copyfile(HERE / name, args.destination / name)
     for name in (FIXTURE, PIPELINE, *RECONCILIATION_FILES):
         copyfile(EXAMPLES / name, args.destination / name)
+    if reviewed_monthly:
+        copyfile(EXAMPLES / MONTHLY_PREVIOUS_PIPELINE, args.destination / MONTHLY_PREVIOUS_PIPELINE)
     copyfile(ROOT / 'LICENSE', args.destination / 'LICENSE.txt')
-    copyfile(ROOT / 'output/benchmark/2026-11-28-macos-arm64-v4.json', args.destination / 'benchmark.json')
+    copyfile(BENCHMARK, args.destination / 'benchmark.json')
 
 
 if __name__ == '__main__':

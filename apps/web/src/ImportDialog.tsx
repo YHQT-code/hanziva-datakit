@@ -5,11 +5,12 @@ import { wrapDialogTab } from './dialogKeyboard'
 import { localizeError } from './errors'
 
 type Upload = {token: string; name: string; size: number; format: string; choices: string[]; encoding?: string; delimiter?: string}
-type Entry = {upload: Upload; selection: string; sheets: string[]; encoding: string; delimiter: string; infer_types: boolean; column_types: Record<string, Record<string, string>>; json_text_columns: string[]; sheetReviewRequired?: boolean; priorImportUncertain?: boolean}
+type Entry = {upload: Upload; selection: string; sheets: string[]; encoding: string; delimiter: string; infer_types: boolean; column_types: Record<string, Record<string, string>>; json_text_columns: string[]; formula_acceptance?: Record<string, boolean>; error_acceptance?: Record<string, boolean>; sheetReviewRequired?: boolean; priorImportUncertain?: boolean; orderExercise?: boolean}
 type ImportPreview = Page & {
   field_total: number; field_matches: number; field_offset: number; field_limit: number; next_field_offset: number | null
   flagged_fields: number; omitted_fields: number; row_preview_limited: boolean
   diagnostics_shortened: boolean
+  formula_count: number; formula_missing_cache_count: number; xlsx_error_cell_count: number
   truncated_cells: Record<string, 'shortened' | 'omitted'>[]
   source_rows?: Page['rows']
   source_truncated_cells?: ImportPreview['truncated_cells']
@@ -21,9 +22,9 @@ type SheetCommit = {datasets: Dataset[]; failures: {selection: string; error: st
 type ImportProgress = {current: string; completed: number; total: number; imported: number}
 type Unstaged = {name: string; reviewSheets?: boolean; wasExpired?: boolean}
 type Draft = {version: 1; entries: Entry[]; reviewed: Record<string, string>; unstaged?: (string | Unstaged)[]}
-type StageFailure = Unstaged & {file?: File; error: string}
+type StageFailure = Unstaged & {file?: File; error: string; orderExercise?: boolean}
 type UploadStatus = {staged: boolean; file_committed: boolean; sheets_committed: string[]; datasets: Dataset[]}
-type Props = {files: File[]; lang: Lang; orderExercise?: boolean; onDone: (items: Dataset[]) => void; onClose: () => void}
+type Props = {files: File[]; lang: Lang; orderExercise?: boolean; onDone: (items: Dataset[], exerciseDataset?: string) => void; onClose: () => void}
 const DRAFT_KEY = 'datakit.import-draft'
 const SQLITE_WAL_ERROR = 'SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.'
 const IMPORT_EXPIRED = 'The import preview expired. Select the file again.'
@@ -47,6 +48,17 @@ function saveDraft(entries: Entry[], reviewed: Record<string, string>, unstaged:
   } catch { /* Session storage is optional. */ }
 }
 
+function importEntry(upload: Upload, failure?: StageFailure, orderExercise = false): Entry {
+  const columnTypes: Entry['column_types'] = orderExercise ? {__default__: {order_id: 'text', description: 'text', amount: 'decimal', is_active: 'boolean', event_date: 'date'}} : {}
+  return {
+    upload, orderExercise, selection: upload.choices[0] ?? '',
+    sheets: upload.format === 'xlsx' && !failure?.reviewSheets ? upload.choices : [],
+    encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true,
+    column_types: columnTypes, json_text_columns: [],
+    sheetReviewRequired: failure?.reviewSheets, priorImportUncertain: failure?.wasExpired,
+  }
+}
+
 export default function ImportDialog({files, lang, orderExercise = false, onDone, onClose}: Props) {
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
   const [draft] = useState(() => files.length === 0 ? readImportDraft() : undefined)
@@ -68,7 +80,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
   const [lastImport, setLastImport] = useState<{imported: number; failed: number}>()
   const [previewResult, setPreviewResult] = useState<{entry: Entry; view: string; page: ImportPreview}>()
   const [fieldView, setFieldView] = useState<FieldView>()
-  const [showSource, setShowSource] = useState(false)
+  const [showSource, setShowSource] = useState(() => orderExercise || Boolean(draft?.entries.some(entry => entry.orderExercise)))
   const [reviewed, setReviewed] = useState<Record<string, string>>(draft?.reviewed ?? {})
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useId()
@@ -112,12 +124,11 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
             return
           }
           tokens.current.add(upload.token)
-          const column_types: Entry['column_types'] = orderExercise ? {__default__: {order_id: 'text', description: 'text', amount: 'decimal', is_active: 'boolean', event_date: 'date'}} : {}
-          staged.push({upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types, json_text_columns: []})
+          staged.push(importEntry(upload, undefined, orderExercise))
           setEntries([...staged])
         } catch (error) {
           if (cancelled) return
-          setStageFailures(current => [...current, {name: file.name, file, error: (error as Error).message}])
+          setStageFailures(current => [...current, {name: file.name, file, orderExercise, error: (error as Error).message}])
         }
         setUnprocessed(current => current.slice(1))
       }
@@ -144,6 +155,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       if (!mounted.current) return
       let finished = 0
       let unavailable = 0
+      let exerciseDataset: string | undefined
       const remaining: Entry[] = []
       const expired: StageFailure[] = []
       for (const entry of snapshot.entries) {
@@ -151,6 +163,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         if (entry.upload.format !== 'xlsx') {
           if (result.file_committed) {
             finished++
+            if (entry.orderExercise) exerciseDataset = result.datasets[0]?.id
             if (result.staged) void request('/uploads/' + entry.upload.token, undefined, 'DELETE').catch(() => {})
           }
           else if (result.staged) remaining.push(entry)
@@ -190,7 +203,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       setPreviewError('')
       setErrors([])
       setRestored(true)
-      onDone(Object.values(status).flatMap(result => result.datasets))
+      onDone(Object.values(status).flatMap(result => result.datasets), exerciseDataset)
     } catch (error) {
       if (mounted.current) setRestoreError(localizeError((error as Error).message, lang))
     } finally {
@@ -217,7 +230,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         const upload = await request<Upload>('/uploads', form)
         if (!mounted.current) { void request('/uploads/' + upload.token, undefined, 'DELETE').catch(() => {}); return }
         tokens.current.add(upload.token)
-        setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' && !failure.reviewSheets ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: [], sheetReviewRequired: failure.reviewSheets, priorImportUncertain: failure.wasExpired}])
+        setEntries(current => [...current, importEntry(upload, failure, failure.orderExercise)])
         setStageFailures(current => current.filter(item => item !== failure))
       } catch (error) {
         if (mounted.current) setStageFailures(current => current.map(item => item === failure ? {...item, file, error: (error as Error).message} : item))
@@ -240,10 +253,10 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         throw new Error('Choose an Excel workbook for this expired import.')
       }
       tokens.current.add(upload.token)
-      setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' && !failure.reviewSheets ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: [], sheetReviewRequired: failure.reviewSheets, priorImportUncertain: failure.wasExpired}])
+      setEntries(current => [...current, importEntry(upload, failure)])
       setStageFailures(current => current.filter((_, position) => position !== index))
     } catch (error) {
-      if (mounted.current) setStageFailures(current => current.map((failure, position) => position === index ? {...failure, file: failure.reviewSheets ? undefined : file, error: (error as Error).message} : failure))
+      if (mounted.current) setStageFailures(current => current.map((failure, position) => position === index ? {...failure, orderExercise: false, file: failure.reviewSheets ? undefined : file, error: (error as Error).message} : failure))
     } finally {
       if (mounted.current) setPending(false)
     }
@@ -255,14 +268,19 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       request<ImportPreview>('/uploads/' + item.upload.token + '/preview?' + query, settings(item), 'POST', controller.signal)
-        .then(page => { if (!controller.signal.aborted) { setPreviewResult({entry: item, view: query, page}); setReviewed(previous => ({...previous, [reviewKey(item, item.selection)]: JSON.stringify(settings(item))})) } }).catch(error => { if (!controller.signal.aborted) setPreviewError(error.message) })
+        .then(page => { if (!controller.signal.aborted) { setPreviewResult({entry: item, view: query, page}); setReviewed(previous => {
+          const next = {...previous}; const key = reviewKey(item, item.selection)
+          if ((page.formula_count && !item.formula_acceptance?.[item.selection]) || (page.xlsx_error_cell_count && !item.error_acceptance?.[item.selection])) delete next[key]
+          else next[key] = JSON.stringify(settings(item))
+          return next
+        }) } }).catch(error => { if (!controller.signal.aborted) setPreviewError(error.message) })
     }, 180)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [item, query])
 
   function settings(entry: Entry) {
     const {selection, encoding, delimiter, infer_types} = entry
-    return {selection, encoding: encoding.trim(), delimiter, infer_types, column_types: entry.column_types[selection || '__default__'] ?? {}, ...(['json', 'jsonl'].includes(entry.upload.format) ? {json_text_columns: entry.json_text_columns} : {})}
+    return {selection, encoding: encoding.trim(), delimiter, infer_types, column_types: entry.column_types[selection || '__default__'] ?? {}, ...(entry.formula_acceptance?.[selection] ? {accept_formula_cache: true} : {}), ...(entry.error_acceptance?.[selection] ? {accept_xlsx_errors: true} : {}), ...(['json', 'jsonl'].includes(entry.upload.format) ? {json_text_columns: entry.json_text_columns} : {})}
   }
 
   function reviewKey(entry: Entry, selection: string) { return entry.upload.token + '\u0000' + selection }
@@ -301,6 +319,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
     const added: Dataset[] = []
     const failures: string[] = []
     const retain: Entry[] = []
+    let exerciseDataset: string | undefined
     const total = entries.reduce((count, entry) => count + (entry.upload.format === 'xlsx' ? entry.sheets.length : 1), 0)
     let completed = 0
     function report(current: string) {
@@ -316,7 +335,9 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       if (entry.upload.format !== 'xlsx') {
         report(entry.upload.name)
         try {
-          added.push(await request<Dataset>(uploadPath + '/commit', settings(entry)))
+          const dataset = await request<Dataset>(uploadPath + '/commit', settings(entry))
+          added.push(dataset)
+          if (entry.orderExercise) exerciseDataset = dataset.id
           tokens.current.delete(entry.upload.token)
         } catch (error) {
           failures.push(entry.upload.name + ' — ' + localizeError((error as Error).message, lang))
@@ -364,7 +385,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         } catch { /* Retry staged file cleanup when the dialog closes. */ }
       }
     }
-    onDone(added)
+    onDone(added, exerciseDataset)
     setProgress(undefined)
     setStopping(false)
     if (!retain.length && !stageFailures.length) {
@@ -401,7 +422,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         `上次导入：已添加 ${lastImport.imported} 个数据集，${lastImport.failed} 项在提交时失败。未暂存文件和未解决的失败项保留在下方。`,
       )}</p>}
       {pending && <p className="inline-status" role="status"><LoaderCircle className="spin" size={16}/>{draft && !restored ? t('Recovering import…', '正在恢复导入…') : t('Reading files…', '正在读取文件…')}</p>}
-      {orderExercise && <p role="status">{t('Synthetic order exercise: field types are preset for the tutorial. Review the conversion warnings before importing; you can change the locks.', '合成订单演练：已按教程预设字段类型。导入前请核对转换警告，也可以调整类型锁定。')}</p>}
+      {item?.orderExercise && <p role="status">{t('These are synthetic orders. Review the conversion warnings before importing. The order identifiers are set to text to preserve leading zeros.', '这是合成订单。导入前请核对转换警告。订单号已设为文本，以保留前导零。')}</p>}
       {restoreError && <div className="error-banner" role="alert">{restoreError} <button disabled={pending || loading} onClick={() => void (retryLiveRecovery ? recoverDraft({version: 1, entries, reviewed}, true) : recoverDraft())}>{t('Retry recovery', '重试恢复')}</button></div>}
       {recovery && <p role="status">{t(
         `Import recovered. Available commit receipts ${recovery.finished}. Newly detected expired staged items ${recovery.unavailable}. Expired receipts cannot confirm whether an earlier import succeeded.`,
@@ -459,6 +480,14 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
           </label>
         </div>}
         {item && !preview && !previewError && <p className="inline-status" role="status"><LoaderCircle className="spin" size={16}/>{t('Preparing preview…', '正在准备预览…')}</p>}
+        {item && scope && scope.formula_count > 0 && <div className="error-banner" role="alert">
+          <p>{t(`This worksheet contains ${scope.formula_count} formula cells; ${scope.formula_missing_cache_count} have a blank or missing cached value and will import as null. DataKit does not recalculate formulas, and cached values may be outdated.`, `该工作表有 ${scope.formula_count} 个公式单元格，其中 ${scope.formula_missing_cache_count} 个缓存为空或缺失，导入后将是空值。DataKit 不会重算公式，已有缓存也可能过期。`)}</p>
+          <label className="checkbox-label"><input type="checkbox" checked={Boolean(item.formula_acceptance?.[item.selection])} onChange={event => { const accepted = event.target.checked; setEntries(current => current.map((entry, index) => index === active ? {...entry, formula_acceptance: {...entry.formula_acceptance, [entry.selection]: accepted}} : entry)) }}/>{t('I reviewed this worksheet and accept its cached formula values.', '我已核对该工作表，接受使用公式缓存值。')}</label>
+        </div>}
+        {item && scope && scope.xlsx_error_cell_count > 0 && <div className="error-banner" role="alert">
+          <p>{t(`This worksheet contains ${scope.xlsx_error_cell_count} Excel error cells. Error values are imported as text or may become null under a type lock.`, `该工作表有 ${scope.xlsx_error_cell_count} 个 Excel 错误单元格。错误值会作为文本导入，或在类型锁定后变为空值。`)}</p>
+          <label className="checkbox-label"><input type="checkbox" checked={Boolean(item.error_acceptance?.[item.selection])} onChange={event => { const accepted = event.target.checked; setEntries(current => current.map((entry, index) => index === active ? {...entry, error_acceptance: {...entry.error_acceptance, [entry.selection]: accepted}} : entry)) }}/>{t('I reviewed this worksheet and accept its Excel error cells.', '我已核对该工作表，接受其中的 Excel 错误单元格。')}</label>
+        </div>}
         {scope && <>
           <div className="import-field-navigation">
             {preview && <p className="muted" role="status">{preview.field_matches > 0
@@ -495,7 +524,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
           {t('Compare source and parsed values', '并列核对源值与解析值')}
         </label>}
         {preview && <>
-          {preview.import_warnings?.map((warning, index) => <div className="error-banner" key={`${warning.column}-${index}`}>{warning.kind === 'json_representation' ? <>{t(`${warning.column}: ${warning.count} records changed value or structure during JSON inference. Select this field under “Preserve JSON fields as text” to retain the source value.`, `${warning.column}：${warning.count} 条记录在 JSON 类型推断时改变了值或结构；如需保留，请在“将 JSON 字段保留为文本”中选择该字段。`)} {warning.examples?.map(example => `${location(example)}: ${example.original_value} → ${display(example.converted_value)}`).join(' · ')}</> : warning.kind === 'header_changed' ? t(`Field ${warning.position}: ${JSON.stringify(warning.original_name)} → ${warning.output_name}.`, `第 ${warning.position} 个字段：${JSON.stringify(warning.original_name)} → ${warning.output_name}。`) : warning.kind === 'header_unverified' ? t('The source header mapping could not be verified. Inspect the displayed field names.', '无法核对源表头映射，请检查显示的字段名。') : warning.kind === 'temporal_text' ? t(`${warning.column}: ${warning.count} timestamps exceed microsecond precision; the entire field is kept as text to avoid truncation.`, `${warning.column}：${warning.count} 个时间值超过微秒精度；为避免截断，整个字段保留为文本。`) : warning.kind === 'timezone_normalized' ? <>{t(`${warning.column}: ${warning.count} timestamps are normalized to UTC; the original offset spelling is not retained. Lock to text to preserve it.`, `${warning.column}：${warning.count} 个时间值已转换为 UTC，原时区偏移写法不会保留；锁定为文本可保留。`)} {warning.examples?.map(example => `${location(example)}: ${example.original_value} → ${display(example.converted_value)}`).join(' · ')}</> : warning.kind === 'numeric_representation' ? <>{t(`${warning.column}: ${warning.count} values change spelling or numeric value. Lock this field to text to preserve them.`, `${warning.column}：${warning.count} 个值的字面形式或数值发生变化；锁定为文本可保留。`)} {warning.examples?.map(example => `${location(example)}: ${example.original_value} → ${display(example.converted_value)}`).join(' · ')}</> : warning.kind === 'mixed_types' ? t(`${warning.column}: mixed cell types (${warning.types.join(', ')}) are represented as text before applying any type lock; original cell types are not preserved.`, `${warning.column}：混合单元格类型（${warning.types.join('、')}）在应用类型锁定前先表示为文本，原单元格类型不会保留。`) : t(`${warning.column}: source values cannot be represented exactly in the inferred type and are represented as text before applying any type lock.`, `${warning.column}：源值无法用推断类型精确表示，在应用类型锁定前先表示为文本。`)}</div>)}
+          {preview.import_warnings?.map((warning, index) => <div className="error-banner" key={`${warning.column}-${index}`}>{warning.kind === 'xlsx_error_cell' ? <>{t(`${warning.column}: ${warning.count} Excel error cells. Examples:`, `${warning.column}：${warning.count} 个 Excel 错误单元格。示例：`)} {warning.examples?.map(example => `${example.value}: ${example.error}`).join(' · ')}</> : warning.kind === 'xlsx_formula_cache' ? <>{t(`${warning.column}: ${warning.count} formula cells; ${warning.missing_cache_count} blank or missing cached values. Examples:`, `${warning.column}：${warning.count} 个公式单元格，${warning.missing_cache_count} 个缓存为空或缺失。示例：`)} {warning.examples?.map(example => example.value).join(' · ')}</> : warning.kind === 'json_representation' ? <>{t(`${warning.column}: ${warning.count} records changed value or structure during JSON inference. Select this field under “Preserve JSON fields as text” to retain the source value.`, `${warning.column}：${warning.count} 条记录在 JSON 类型推断时改变了值或结构；如需保留，请在“将 JSON 字段保留为文本”中选择该字段。`)} {warning.examples?.map(example => `${location(example)}: ${example.original_value} → ${display(example.converted_value)}`).join(' · ')}</> : warning.kind === 'header_changed' ? t(`Field ${warning.position}: ${JSON.stringify(warning.original_name)} → ${warning.output_name}.`, `第 ${warning.position} 个字段：${JSON.stringify(warning.original_name)} → ${warning.output_name}。`) : warning.kind === 'header_unverified' ? t('The source header mapping could not be verified. Inspect the displayed field names.', '无法核对源表头映射，请检查显示的字段名。') : warning.kind === 'temporal_text' ? t(`${warning.column}: ${warning.count} timestamps exceed microsecond precision; the entire field is kept as text to avoid truncation.`, `${warning.column}：${warning.count} 个时间值超过微秒精度；为避免截断，整个字段保留为文本。`) : warning.kind === 'timezone_normalized' ? <>{t(`${warning.column}: ${warning.count} timestamps are normalized to UTC; the original offset spelling is not retained. Lock to text to preserve it.`, `${warning.column}：${warning.count} 个时间值已转换为 UTC，原时区偏移写法不会保留；锁定为文本可保留。`)} {warning.examples?.map(example => `${location(example)}: ${example.original_value} → ${display(example.converted_value)}`).join(' · ')}</> : warning.kind === 'numeric_representation' ? <>{t(`${warning.column}: ${warning.count} values change spelling or numeric value. Lock this field to text to preserve them.`, `${warning.column}：${warning.count} 个值的字面形式或数值发生变化；锁定为文本可保留。`)} {warning.examples?.map(example => `${location(example)}: ${example.original_value} → ${display(example.converted_value)}`).join(' · ')}</> : warning.kind === 'mixed_types' ? t(`${warning.column}: mixed cell types (${warning.types.join(', ')}) are represented as text before applying any type lock; original cell types are not preserved.`, `${warning.column}：混合单元格类型（${warning.types.join('、')}）在应用类型锁定前先表示为文本，原单元格类型不会保留。`) : t(`${warning.column}: source values cannot be represented exactly in the inferred type and are represented as text before applying any type lock.`, `${warning.column}：源值无法用推断类型精确表示，在应用类型锁定前先表示为文本。`)}</div>)}
           {preview.type_locks?.filter(lock => lock.invalid_count > 0).map(lock => <div className="error-banner" key={lock.column}>{t(`${lock.column}: ${lock.invalid_count} values could not be converted to ${lock.type}.`, `${lock.column}：${lock.invalid_count} 个值无法转换为${({text: '文本', integer: '整数', number: '数值', decimal: '精确小数', boolean: '布尔值', date: '日期', datetime: '日期时间'} as Record<string, string>)[lock.type] ?? lock.type}。`)} {lock.examples.map(example => `${location(example)}: ${example.value}`).join(' · ')}</div>)}
           {preview.type_locks?.some(lock => lock.type === 'decimal') && <p className="muted">{t('Exact decimals use a shared scale with at most 38 digits. Values that cannot fit become null and are listed above.', '精确小数使用统一小数位数，最多 38 位；无法容纳的值会变为空值并在上方列出。')}</p>}
           {preview.type_locks?.some(lock => lock.type === 'number') && <p className="muted">{t('Number locks accept finite floating-point values. NaN, infinity and overflow become null and are listed above.', '数值类型锁定只接受有限浮点数；NaN、无穷大和溢出值会变为空值并在上方列出。')}</p>}

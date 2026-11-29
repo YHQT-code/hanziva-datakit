@@ -340,6 +340,13 @@ def validate(
         "status": status,
         "score": score,
         "dimensions": dimensions,
+        "coverage": {
+            "rows": frame.height,
+            "fields": [{"name": name, "dtype": str(dtype)} for name, dtype in frame.schema.items()],
+            "rules": list(rules or []),
+            "weights": selected,
+            "scored_dimensions": [name for name, value in dimensions.items() if value is not None and selected[name] > 0],
+        },
         "checks": {
             name: {"failures": failures, "samples": samples, "passed": samples - failures}
             for name, (failures, samples) in checks.items()
@@ -813,6 +820,25 @@ def _keys(frame: pl.DataFrame, keys: list[str], side: str, check_cancel=None, so
     return index
 
 
+def _numeric_stat_delta(latest, prior):
+    if prior is None or latest is None:
+        return None
+    if any(isinstance(value, float) and not math.isfinite(value) for value in (latest, prior)):
+        return None
+    mixed_float = isinstance(latest, float) != isinstance(prior, float)
+    if not mixed_float and not isinstance(latest, Decimal) and not isinstance(prior, Decimal):
+        delta = latest - prior
+        if not isinstance(delta, float) or math.isfinite(delta):
+            return delta
+    def exact(value):
+        return Decimal.from_float(value) if isinstance(value, float) else Decimal(value)
+    left, right = exact(latest), exact(prior)
+    precision = max(40, max(left.adjusted(), right.adjusted()) - min(left.as_tuple().exponent, right.as_tuple().exponent) + 2)
+    with localcontext() as context:
+        context.prec = precision
+        return left - right
+
+
 def _numeric_differences(old: pl.DataFrame, new: pl.DataFrame, common: list[str], check_cancel=None) -> Iterator[dict[str, Any]]:
     for column in common:
         if check_cancel is not None:
@@ -824,23 +850,12 @@ def _numeric_differences(old: pl.DataFrame, new: pl.DataFrame, common: list[str]
         before = {"count": previous.len(), "min": previous.min(), "max": previous.max(), "mean": previous.mean()}
         after = {"count": current.len(), "min": current.min(), "max": current.max(), "mean": current.mean()}
         if before != after:
-            delta = {}
-            for key, prior in before.items():
-                latest = after[key]
-                if prior is None or latest is None:
-                    delta[key] = None
-                    continue
-                try:
-                    if isinstance(latest, Decimal) and isinstance(prior, Decimal):
-                        precision = max(40, max(latest.adjusted(), prior.adjusted()) - min(latest.as_tuple().exponent, prior.as_tuple().exponent) + 2)
-                        with localcontext() as context:
-                            context.prec = precision
-                            delta[key] = latest - prior
-                    else:
-                        delta[key] = latest - prior
-                except TypeError:
-                    delta[key] = float(latest) - float(prior)
-            yield {"column": column, "before": before, "after": after, "delta": delta}
+            delta = {key: _numeric_stat_delta(after[key], prior) for key, prior in before.items()}
+            nonfinite = {side: {name: 'NaN' if math.isnan(value) else ('Infinity' if value > 0 else '-Infinity')
+                                for name, value in statistics.items() if isinstance(value, float) and not math.isfinite(value)}
+                         for side, statistics in (('old', before), ('new', after))}
+            yield {"column": column, "before": before, "after": after, "delta": delta,
+                   "mean_method": "floating_point", **({'nonfinite_statistics': nonfinite} if any(nonfinite.values()) else {})}
 
 
 def _comparison_types_compatible(left, right):
@@ -966,7 +981,27 @@ def _values_equal(before, after, tolerance: Decimal) -> bool:
     return False
 
 
-def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal(0), check_cancel=None, source_rows=(None, None)):
+def _nonfinite_paths(value, path=()):
+    if isinstance(value, float) and not math.isfinite(value):
+        yield {'path': list(path), 'value': 'NaN' if math.isnan(value) else ('Infinity' if value > 0 else '-Infinity')}
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _nonfinite_paths(item, (*path, key))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from _nonfinite_paths(item, (*path, index))
+
+
+def _change_with_nonfinite(change, enabled):
+    if enabled:
+        before = list(_nonfinite_paths(change['before']))
+        after = list(_nonfinite_paths(change['after']))
+        if before or after:
+            change['non_finite'] = {'before': before, 'after': after}
+    return change
+
+
+def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal(0), check_cancel=None, source_rows=(None, None), column_tolerances=None, include_nonfinite=True):
     old_values = _comparison_frame(old)
     new_values = _comparison_frame(new)
     old_types, new_types = old.schema, new.schema
@@ -999,15 +1034,15 @@ def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal
             return before is None and after is None or (left_kind == right_kind and before == after)
         if (old_types[name].is_nested() or new_types[name].is_nested()) and old_types[name] != new_types[name]:
             return before is None and after is None
-        return _values_equal(before, after, tolerance)
+        return _values_equal(before, after, (column_tolerances or {}).get(name, tolerance))
 
     for index, (key, position) in enumerate(current.items()):
         if check_cancel is not None and index % 1024 == 0:
             check_cancel()
         if key not in previous:
             after = show_new(position)
-            yield {"type": "added", "key": {name: after[name] for name in keys},
-                   "before": None, "after": after, "fields": [], "old_row": None, "new_row": source_row(1, position)}
+            yield _change_with_nonfinite({"type": "added", "key": {name: after[name] for name in keys},
+                   "before": None, "after": after, "fields": [], "old_row": None, "new_row": source_row(1, position)}, include_nonfinite)
             continue
         old_position = previous[key]
         before_values = old_values.row(old_position, named=True)
@@ -1016,15 +1051,15 @@ def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal
         if changed:
             before, after = show_old(old_position), show_new(position)
             fields = [{"column": name, "old": before[name], "new": after[name]} for name in changed]
-            yield {"type": "modified", "key": {name: after[name] for name in keys},
-                   "before": before, "after": after, "fields": fields, "old_row": source_row(0, old_position), "new_row": source_row(1, position)}
+            yield _change_with_nonfinite({"type": "modified", "key": {name: after[name] for name in keys},
+                   "before": before, "after": after, "fields": fields, "old_row": source_row(0, old_position), "new_row": source_row(1, position)}, include_nonfinite)
     for index, (key, position) in enumerate(previous.items()):
         if check_cancel is not None and index % 1024 == 0:
             check_cancel()
         if key not in current:
             before = show_old(position)
-            yield {"type": "removed", "key": {name: before[name] for name in keys},
-                   "before": before, "after": None, "fields": [], "old_row": source_row(0, position), "new_row": None}
+            yield _change_with_nonfinite({"type": "removed", "key": {name: before[name] for name in keys},
+                   "before": before, "after": None, "fields": [], "old_row": source_row(0, position), "new_row": None}, include_nonfinite)
 
 
 def validate_change_type(value):
@@ -1033,23 +1068,66 @@ def validate_change_type(value):
     return value
 
 
+def validate_column_tolerances(old, new, keys, values):
+    if values is None:
+        return {}
+    if not isinstance(values, dict) or len(values) > 100:
+        raise ValueError('Provide up to 100 field-specific comparison tolerances.')
+    parsed = {}
+    for name, value in values.items():
+        if (not isinstance(name, str) or name in keys or name not in old.schema or name not in new.schema
+                or not old.schema[name].is_numeric() or not new.schema[name].is_numeric()):
+            raise ValueError(f'Comparison tolerance field {name!r} must be a shared numeric non-key field.')
+        parsed[name] = validate_numeric_tolerance(value)
+    return parsed
+
+
+def validate_tolerance_unit(unit):
+    if not isinstance(unit, str) or not unit.strip() or len(unit) > 64 or any(ord(char) < 32 or ord(char) == 127 for char in unit):
+        raise ValueError('Each tolerance unit must contain 1–64 printable characters.')
+    return unit
+
+
+def validate_tolerance_units(units, tolerances):
+    if units is None:
+        return {}
+    if not isinstance(units, dict) or len(units) > 100:
+        raise ValueError('Provide units only for field-specific tolerances, with 1–64 printable characters each.')
+    if any(name not in tolerances for name in units):
+        raise ValueError('Provide units only for field-specific tolerances, with 1–64 printable characters each.')
+    return {name: validate_tolerance_unit(unit) for name, unit in units.items()}
+
+
 def iter_diff_changes(old: pl.DataFrame, new: pl.DataFrame, keys: list[str],
                       tolerance: int | float | Decimal | str = 0, *,
                       change_type: str | None = None, filters: list[dict] | None = None,
-                      check_cancel=None) -> Iterator[dict[str, Any]]:
+                      column_tolerances: dict | None = None, column_tolerance_units: dict | None = None, numeric_tolerance_unit: str | None = None,
+                      check_cancel=None, include_nonfinite: bool = True) -> Iterator[dict[str, Any]]:
     """Stream all row-level differences for a complete machine-readable export."""
     tolerance = validate_numeric_tolerance(tolerance)
     selected = validate_change_type(change_type)
     old, new, source_rows, _ = _filter_comparison_inputs(old, new, filters, check_cancel)
     previous, current, _, _, compared = _diff_context(old, new, keys, check_cancel, source_rows)
-    changes = _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel, source_rows)
+    specific = validate_column_tolerances(old, new, keys, column_tolerances)
+    validate_tolerance_units(column_tolerance_units, specific)
+    if numeric_tolerance_unit is not None:
+        validate_tolerance_unit(numeric_tolerance_unit)
+    if type(include_nonfinite) is not bool:
+        raise ValueError('Non-finite evidence selection must be a boolean.')
+    changes = _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel, source_rows, specific, include_nonfinite)
     return (change for change in changes if selected is None or change['type'] == selected)
+
+
+def comparison_input_schemas(old: pl.DataFrame, new: pl.DataFrame):
+    return {side: [{'name': name, 'dtype': str(dtype)} for name, dtype in frame.schema.items()]
+            for side, frame in (('old', old), ('new', new))}
 
 
 def diff(
     old: pl.DataFrame, new: pl.DataFrame, keys: list[str], offset: int = 0, limit: int = 200,
     tolerance: int | float | Decimal | str = 0, *, change_type: str | None = None,
-    filters: list[dict] | None = None, check_cancel=None,
+    filters: list[dict] | None = None, column_tolerances: dict | None = None,
+    column_tolerance_units: dict | None = None, numeric_tolerance_unit: str | None = None, check_cancel=None,
 ) -> dict[str, Any]:
     """Compare unique-key rows and return a bounded page of row-level changes."""
     if type(offset) is not int or offset < 0:
@@ -1062,10 +1140,14 @@ def diff(
     old_count, new_count = old.height, new.height
     old, new, source_rows, filters = _filter_comparison_inputs(old, new, filters, check_cancel)
     previous, current, common, schema, compared = _diff_context(old, new, keys, check_cancel, source_rows)
+    specific = validate_column_tolerances(old, new, keys, column_tolerances)
+    units = validate_tolerance_units(column_tolerance_units, specific)
+    if numeric_tolerance_unit is not None:
+        validate_tolerance_unit(numeric_tolerance_unit)
     counts = dict.fromkeys(("added", "removed", "modified"), 0)
     changes = []
     total = 0
-    for change in _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel, source_rows):
+    for change in _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel, source_rows, specific):
         counts[change["type"]] += 1
         if selected is not None and change['type'] != selected:
             continue
@@ -1073,7 +1155,7 @@ def diff(
             changes.append(change)
         total += 1
     return {
-        **counts, "schema": schema, "changes": changes,
+        **counts, "schema": schema, "input_schemas": comparison_input_schemas(old, new), "changes": changes, "change_encoding_version": 2,
         "changes_offset": offset, "changes_limit": limit, "changes_total": total,
         "changes_truncated": total > len(changes),
         "all_changes_total": sum(counts.values()), "change_type": selected,
@@ -1081,5 +1163,8 @@ def diff(
                   "old": {"source_rows": old_count, "matched_rows": old.height},
                   "new": {"source_rows": new_count, "matched_rows": new.height}},
         "numeric_tolerance": original_tolerance if type(original_tolerance) in {int, float} else str(tolerance),
+        "numeric_tolerance_unit": numeric_tolerance_unit,
+        "column_tolerances": {name: str(value) for name, value in specific.items()},
+        "column_tolerance_units": units,
         "statistics": list(_numeric_differences(old, new, common, check_cancel)),
     }

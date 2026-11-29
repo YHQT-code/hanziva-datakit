@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 (public preview)
+
+- Identify exercise edits by unique business keys and expected old values; review duplicate records and keep an explicit, reproducible decision.
+- Guide first use through the seven-order task, and inspect supported original source cells and quality-score coverage.
+- Compare fields using individual tolerances and units, preserve non-finite values and input schemas in evidence, and reproduce eligible exports from recorded original files and processing steps.
+- Identify the processing source and selected runtime dependencies in comparison receipts; verify separately downloaded input schemas when needed.
+- Require explicit review of Excel formula caches and error cells; keep missing cached values and conversion failures visible.
+- Preserve precision in mixed-type comparison extrema and explain the rounding and overflow limits of floating-point means.
+
 ## 0.3.4 (public preview)
 
 - Keep the bundled order examples byte-identical across operating systems.

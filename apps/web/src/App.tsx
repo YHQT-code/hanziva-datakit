@@ -44,8 +44,16 @@ function writeLocal(key: string, value: string) {
   try { localStorage.setItem(key, value) } catch { /* optional preferences */ }
 }
 
+function initialLocale(): Lang {
+  const saved = readLocal('datakit.locale')
+  if (saved === 'zh' || saved === 'en') return saved
+  const preferred = (navigator.languages.length ? navigator.languages : [navigator.language])
+    .find(locale => /^(zh|en)(-|$)/i.test(locale))
+  return /^zh(-|$)/i.test(preferred ?? '') ? 'zh' : 'en'
+}
+
 export default function App() {
-  const [lang, setLang] = useState<Lang>(() => readLocal('datakit.locale') === 'zh' ? 'zh' : 'en')
+  const [lang, setLang] = useState<Lang>(initialLocale)
   const [theme, setTheme] = useState(() => readLocal('datakit.theme') === 'dark' ? 'dark' : 'light')
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
   const [datasets, setDatasets] = useState<Dataset[]>([])
@@ -74,8 +82,10 @@ export default function App() {
   const [inspectorRetry, setInspectorRetry] = useState(0)
   const [history, setHistory] = useState<History>()
   const [inspectorError, setInspectorError] = useState('')
-  const [importFiles, setImportFiles] = useState<File[] | undefined>(() => readImportDraft() ? [] : undefined)
-  const [orderExercise, setOrderExercise] = useState(false)
+  const [pendingImport, setPendingImport] = useState<{files: File[]; orderExercise: boolean} | undefined>(
+    () => readImportDraft() ? {files: [], orderExercise: false} : undefined,
+  )
+  const [exerciseDataset, setExerciseDataset] = useState(() => readLocal('datakit.order-exercise'))
   const [dragging, setDragging] = useState(false)
   const [catalogMenu, setCatalogMenu] = useState(false)
   const [workspaceMenu, setWorkspaceMenu] = useState(false)
@@ -97,6 +107,7 @@ export default function App() {
   const restoreDesktopNavigation = useRef(false)
   const workspaceMain = useRef<HTMLElement>(null)
   const workspaceMenuButton = useRef<HTMLButtonElement>(null)
+  const deliveryTrigger = useRef<HTMLButtonElement | null>(null)
   const datasetMenuButton = useRef<HTMLButtonElement>(null)
   const inspectorToggle = useRef<HTMLButtonElement>(null)
   const inspectorTrigger = useRef<HTMLButtonElement | null>(null)
@@ -111,6 +122,7 @@ export default function App() {
   const navigationTitle = useId()
 
   const dataset = datasets.find(item => item.id === active) ?? datasets[0]
+  const inOrderExercise = Boolean(dataset && dataset.id === exerciseDataset)
   const viewLabel = tools.find(item => item[0] === view)!
   const label = t(viewLabel[1], viewLabel[2])
   const ToolIcon = viewLabel[3]
@@ -124,15 +136,8 @@ export default function App() {
   const refresh = useCallback(async () => {
     setBusy(true)
     setProblem('')
-    try {
-      let records = await request<Dataset[]>('/datasets')
-      if (!records.length && readLocal('datakit.opened') !== 'yes') {
-        const sample = await request<Dataset>('/demo', {})
-        records = [sample]
-      }
-      writeLocal('datakit.opened', 'yes')
-      setDatasets(records)
-    } catch (failure) { setProblem((failure as Error).message) }
+    try { setDatasets(await request<Dataset[]>('/datasets')) }
+    catch (failure) { setProblem((failure as Error).message) }
     finally { setBusy(false) }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
@@ -247,8 +252,13 @@ export default function App() {
     setDatasets(current => current.some(row => row.id === item.id) ? current.map(row => row.id === item.id ? item : row) : [...current, item])
     if (!datasets.some(row => row.id === item.id)) setActive(item.id)
   }
-  function imported(items: Dataset[]) {
+  function imported(items: Dataset[], exerciseId?: string) {
     for (const item of items) update(item)
+    if (exerciseId) {
+      setActive(exerciseId)
+      setExerciseDataset(exerciseId)
+      writeLocal('datakit.order-exercise', exerciseId)
+    }
     if (items.length) {setView('browser'); setNotice(t('Files imported', '文件已导入'))}
   }
   function closeNavigation() {
@@ -316,6 +326,17 @@ export default function App() {
     }
     setWorkspaceMenu(!workspaceMenu)
   }
+  function openDeliveryVerification(trigger: HTMLButtonElement) {
+    deliveryTrigger.current = trigger
+    setWorkspaceMenu(false)
+    setDeliveryVerification(true)
+  }
+  function closeDeliveryVerification() {
+    setDeliveryVerification(false)
+    const trigger = deliveryTrigger.current
+    deliveryTrigger.current = null
+    requestAnimationFrame(() => (trigger?.isConnected ? trigger : workspaceMenuButton.current)?.focus())
+  }
   function historyCleaned(changed: Dataset[]) {
     const byId = new Map(changed.map(item => [item.id, item]))
     setDatasets(current => current.map(item => byId.get(item.id) ?? item))
@@ -328,7 +349,7 @@ export default function App() {
   }
   const sizeLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${(bytes / 1024 ** 2).toFixed(2)} MiB`
   function chooseFiles(files: File[], exercise = false) {
-    if (files.length && !importFiles) { setOrderExercise(exercise); setImportFiles(files.slice(0, 30)) }
+    if (files.length) setPendingImport(current => current ?? {files: files.slice(0, 30), orderExercise: exercise})
   }
   async function backupWorkspace() {
     setWorkspaceMenu(false)
@@ -358,7 +379,6 @@ export default function App() {
       const form = new FormData()
       form.set('file', file)
       const result = await request<{datasets: Dataset[]; safety_backup: string; safety_backup_kind: 'archive' | 'workspace_directory'}>('/workspace/restore', form)
-      writeLocal('datakit.opened', 'yes')
       setDatasets(result.datasets)
       setActive(result.datasets[0]?.id ?? '')
       setWorkspaceEpoch(epoch => epoch + 1)
@@ -446,12 +466,12 @@ export default function App() {
       {tools.map(([value, en, zh, Icon]) => <button key={value} className={'nav-item' + (view === value ? ' active' : '')} aria-current={view === value ? 'page' : undefined} onClick={() => navigate(value)}><Icon size={17}/><span>{t(en, zh)}</span></button>)}
     </nav>
     <div className="sidebar-rule"/>
-    <details className="order-example">
+    {dataset && <details className="order-example">
       <summary>{t('Seven-order exercise', '七行订单演练')}</summary>
-      <p>{t('Synthetic data. Review the preset field types and conversion warnings in the import preview, then review the order exercise template in Pipelines.', '使用合成数据。先在导入预览中核对预设字段类型和转换警告，再到处理流水线查看订单演练模板。')}</p>
+      <p>{t('Inspect import warnings and repair one synthetic order.', '查看导入警告并修正一笔合成订单。')}</p>
       <button type="button" disabled={working || busy} onClick={() => void importOrderExample()}>{t('Import sample orders', '导入示例订单')}</button>
       <a href="/api/examples/seven-orders/import_edge_cases.pipeline.json" download>{t('Download pipeline JSON', '下载流水线 JSON')}</a>
-    </details>
+    </details>}
     <div className="sidebar-rule"/>
     <div className="catalog-title"><button className="bare" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>{expanded ? <ChevronDown size={15}/> : <ChevronRight size={15}/>} {t('Datasets', '数据集')} <small>{datasets.length}</small></button>
       <button className="icon-button" aria-label={t('Add dataset', '添加数据集')} onClick={() => {
@@ -469,7 +489,7 @@ export default function App() {
     onDragEnter={event => {if (fileDrag(event)) {event.preventDefault(); dragDepth.current += 1; setDragging(true)}}}
     onDragOver={event => {if (fileDrag(event)) {event.preventDefault(); event.dataTransfer.dropEffect = 'copy'}}}
     onDragLeave={event => {if (fileDrag(event)) {dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false)}}}
-    onDrop={event => {if (fileDrag(event)) {event.preventDefault(); dragDepth.current = 0; setDragging(false); if (!importFiles) chooseFiles(Array.from(event.dataTransfer.files))}}}>
+    onDrop={event => {if (fileDrag(event)) {event.preventDefault(); dragDepth.current = 0; setDragging(false); chooseFiles(Array.from(event.dataTransfer.files))}}}>
     <a className="skip-workspace" href="#main-workspace" onClick={event => {
       if (inspectorOpen && narrow) {
         event.preventDefault()
@@ -494,7 +514,7 @@ export default function App() {
         <div className="menu-anchor"><button ref={workspaceMenuButton} className="icon-button" aria-label={t('Workspace backup and restore', '工作区备份与恢复')} aria-expanded={workspaceMenu} disabled={working} onClick={toggleWorkspaceMenu}><Database size={16}/></button>
           {workspaceMenu && <div className="mini-menu workspace-menu"><button disabled={working} onClick={() => void backupWorkspace()}><Download size={14}/>{t('Download workspace backup', '下载工作区备份')}</button><button disabled={working} onClick={chooseWorkspaceRestore}><Upload size={14}/>{t('Restore from backup', '从备份恢复')}</button>
             <button onClick={() => {setWorkspaceMenu(false); setTaskHistory(true)}}><HistoryIcon size={14}/>{t('Workspace task history', '工作区任务历史')}</button>
-            <button onClick={() => {setWorkspaceMenu(false); setDeliveryVerification(true)}}><ShieldCheck size={14}/>{t('Verify delivery ZIP', '核验交付 ZIP')}</button>
+            <button onClick={event => openDeliveryVerification(event.currentTarget)}><ShieldCheck size={14}/>{t('Verify delivery ZIP', '核验交付 ZIP')}</button>
             <button onClick={() => {setWorkspaceMenu(false); setComparisonVerification(true)}}><ShieldCheck size={14}/>{t('Verify or count comparison export', '核验或统计对比导出')}</button>
             <button disabled={working || (!datasets.length && !storage?.pending_history_files)} onClick={() => {setWorkspaceMenu(false); setHistoryCleanup(true)}}><HistoryIcon size={14}/>{t('Clean up undo snapshots', '清理撤销快照')}</button>
             {storage && <div className="workspace-recovery-note"><strong>{t('Storage', '存储')}</strong><p>{t('Current snapshots', '当前快照')}：{sizeLabel(storage.current_bytes)}<br />{t('Other history snapshots', '其他历史快照')}：{sizeLabel(storage.history_bytes)}<br />{t('Free disk space', '磁盘可用空间')}：{sizeLabel(storage.free_bytes)}<br />{t('Snapshot count', '快照数量')}：{storage.snapshot_count}</p>{storage.missing_snapshots > 0 && <p role="alert">{t(`${storage.missing_snapshots} referenced snapshots are missing or inaccessible.`, `${storage.missing_snapshots} 个已引用快照缺失或无法访问。`)}</p>}<p>{t('Editing after undo removes the redo branch. Removing a dataset removes its snapshots.', '撤销后再编辑会删除重做分支；移除数据集会删除其快照。')}</p></div>}
@@ -535,13 +555,18 @@ export default function App() {
         {busy ? <div className="workspace-empty"><LoaderCircle className="spin" size={28}/><p>{t('Opening workspace…', '正在打开工作区…')}</p></div>
         : problem ? <div className="workspace-empty"><h1>{t('Workspace unavailable', '工作区暂不可用')}</h1><p>{problem}</p><button onClick={() => void refresh()}>{t('Try again', '重试')}</button></div>
         : !dataset ? <div className="workspace-empty"><div className="empty-icon"><CloudUpload size={27}/></div>
-          <h1>{t('Add a dataset', '添加数据集')}</h1><p>{t('Drop a file here or import CSV, Excel, JSON, Parquet, TSV or SQLite.', '拖入文件，或导入 CSV、Excel、JSON、Parquet、TSV、SQLite。')}</p>
-          <div className="empty-actions"><button className="primary" onClick={() => picker.current?.click()}><Plus size={16}/>{t('Import data', '导入数据')}</button><button disabled={working} onClick={() => void loadDemo()}>{t('Load sample', '加载示例')}</button></div>
+          <h1 tabIndex={-1}>{t('Open a dataset', '打开数据集')}</h1>
+          <p>{t('Drop a file here, or use seven synthetic orders to practice importing, repairing and delivering data.', '拖入自己的文件，或用七行合成订单练习导入、修正与交付。')}</p>
+          <div className="empty-actions">
+            <button className="primary" onClick={() => picker.current?.click()}><Plus size={16}/>{t('Import your files', '导入我的文件')}</button>
+            <button disabled={working || !!pendingImport} onClick={() => void importOrderExample()}>{t('Start seven-order exercise', '开始七行订单演练')}</button>
+          </div>
+          <button className="bare retail-sample" disabled={working} onClick={() => void loadDemo()}>{t('Open retail sample', '打开零售示例')}</button>
         </div>
         : view === 'browser' ? <>
           <div className="workspace-head">
             <div className="dataset-heading"><div className="dataset-icon"><FileSpreadsheet size={24} strokeWidth={1.7}/></div>
-              <div className="dataset-title"><h1 tabIndex={-1}>{dataset.name}</h1><p><span className="file-kind">{dataset.name.split('.').at(-1)?.toUpperCase()}</span><span className="dot-separator">·</span>{dataset.alias === 'data_retail_orders' ? t('Sample dataset', '示例数据集') : t('Local dataset', '本地数据集')}</p></div></div>
+              <div className="dataset-title"><h1 tabIndex={-1}>{dataset.name}</h1><p><span className="file-kind">{dataset.name.split('.').at(-1)?.toUpperCase()}</span><span className="dot-separator">·</span>{inOrderExercise || dataset.alias === 'data_retail_orders' ? t('Sample dataset', '示例数据集') : t('Local dataset', '本地数据集')}</p></div></div>
             <div className="workspace-actions">
               <div className="history-controls">
                 <button className="icon-button" title={t('Undo', '撤销')} aria-label={t('Undo', '撤销')} aria-disabled={!dataset.can_undo || working} onClick={() => void move('undo')}><Undo2 size={16}/></button>
@@ -564,6 +589,10 @@ export default function App() {
             <div><small><Columns3 size={13}/>{t('Columns', '字段数')}</small><strong>{dataset.columns.length.toLocaleString()}</strong></div>
             <div><small><CircleCheck size={13}/>{t('Null cells', '空值单元格')}</small><strong>{foundNulls === undefined ? '—' : foundNulls.toLocaleString()}</strong>{summaryError && <span role="alert">{localizeError(summaryError, lang)} <button onClick={() => setSummaryRetry(value => value + 1)}>{t('Retry', '重试')}</button></span>}</div>
           </div>
+          {inOrderExercise && <section className="order-exercise-strip" aria-label={t('Seven-order exercise', '七行订单演练')}>
+            <p>{t('Seven-order exercise · Preview the repair for order 00125 and prepare a verifiable delivery.', '七行订单演练 · 预览订单 00125 的修正，并生成可核验的交付文件。')}</p>
+            <button onClick={() => navigate('pipeline', true)}><Workflow size={15}/>{t('Continue exercise', '继续演练')}</button>
+          </section>}
           <section className="browser-panel" aria-label={t('Data table', '数据表格')}>
             <Browser key={dataset.id + ':' + workspaceEpoch} dataset={dataset} lang={lang} hidden={hidden} pinned={pinned} selected={selected || dataset.columns[0]?.name}
               target={rowTarget?.dataset === dataset.id ? rowTarget : undefined} filterTarget={fieldFilterTarget}
@@ -573,7 +602,8 @@ export default function App() {
           </section>
         </> : <div className="tool-workspace"><div className="tool-heading"><div className="dataset-icon"><ToolIcon size={24}/></div>
           <div><h1 tabIndex={-1}>{label}</h1><p><FileSpreadsheet size={13}/>{dataset.name}</p></div></div>
-          <Tools key={view + dataset.id + ':' + workspaceEpoch} view={view} dataset={dataset} datasets={datasets} lang={lang} onDataset={update} onNotice={setNotice} onOpenRow={openDataRow}/>
+          <Tools key={view + dataset.id + ':' + workspaceEpoch} view={view} dataset={dataset} datasets={datasets} lang={lang} orderExercise={inOrderExercise}
+            onDataset={update} onNotice={setNotice} onOpenRow={openDataRow} onVerifyDelivery={openDeliveryVerification}/>
         </div>}
       </main>
 
@@ -638,17 +668,14 @@ export default function App() {
       </div>
     </footer>
     {dragging && <div className="drop-overlay"><CloudUpload size={38}/><strong>{t('Drop files to import', '松开以导入文件')}</strong></div>}
-    {importFiles && <ImportDialog files={importFiles} lang={lang} orderExercise={orderExercise} onDone={imported} onClose={() => setImportFiles(undefined)}/>}
+    {pendingImport && <ImportDialog {...pendingImport} lang={lang} onDone={imported} onClose={() => setPendingImport(undefined)}/>}
     {historyCleanup && <HistoryCleanupDialog datasets={datasets} selected={dataset?.id} pendingFiles={storage?.pending_history_files ?? 0}
       lang={lang} onClose={closeHistoryCleanup} onCleaned={historyCleaned} />}
     {taskHistory && <TaskHistoryDialog lang={lang} onClose={() => {
       setTaskHistory(false)
       requestAnimationFrame(() => workspaceMenuButton.current?.focus())
     }} />}
-    {deliveryVerification && <DeliveryVerificationDialog lang={lang} onClose={() => {
-      setDeliveryVerification(false)
-      requestAnimationFrame(() => workspaceMenuButton.current?.focus())
-    }} />}
+    {deliveryVerification && <DeliveryVerificationDialog lang={lang} onClose={closeDeliveryVerification} />}
     {comparisonVerification && <ComparisonVerificationDialog lang={lang} onClose={() => {
       setComparisonVerification(false)
       requestAnimationFrame(() => workspaceMenuButton.current?.focus())

@@ -6,7 +6,7 @@ from .errors import PipelineInputError
 from .limits import ProcessingLimit
 
 
-def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None, cancel_event=None):
+def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None, cancel_event=None, check_cancel=None):
     if not isinstance(config, dict) or config.get("version", 1) != 1:
         raise ValueError("Expected a version 1 pipeline object.")
     steps = config.get("steps", [])
@@ -15,12 +15,14 @@ def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None,
     reports = []
     result = frame
     total = max(1, len(steps) + 1)
-    def check_cancel():
+    def ensure_running():
         if cancel_event is not None and cancel_event.is_set():
             raise InterruptedError("Pipeline cancelled at a safe step boundary.")
+        if check_cancel is not None:
+            check_cancel()
 
     def checkpoint(completed, phase):
-        check_cancel()
+        ensure_running()
         if progress_callback is not None:
             progress_callback({"completed": completed, "total": total, "phase": phase})
 
@@ -41,7 +43,7 @@ def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None,
             except (OSError, ValueError, TypeError, KeyError) as error:
                 raise PipelineInputError(index, error) from error
         try:
-            result, report = transform(result, step, other, check_cancel=check_cancel)
+            result, report = transform(result, step, other, check_cancel=ensure_running)
         except ProcessingLimit as error:
             raise ProcessingLimit(f"Step {index}: {error}") from error
         except (ValueError, TypeError, KeyError) as error:
@@ -58,10 +60,10 @@ def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None,
     }
     if config.get("output") is not None:
         details["output_policy"] = config["output"]
-    check_cancel()
+    ensure_running()
     if config.get("rules") is not None:
         details["quality"] = validate(result, config["rules"], config.get("weights"))
-    check_cancel()
+    ensure_running()
     if config.get("profile"):
         details["profile"] = profile(result)
     if config.get("minimum_score") is not None:

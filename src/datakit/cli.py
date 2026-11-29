@@ -19,14 +19,17 @@ from .analytics import iter_diff_changes
 from .analytics import profile as describe
 from .analytics import quality_issue_rows
 from .analytics import validate as check_quality
-from .api import MAX_REPORT_BYTES, MAX_REPORT_ROWS, browser_json_data, create_app, json_data, sample
 from .cleaning import transform
-from .comparison_receipt import comparison_receipt_expectations, summarize_comparison_changes, verify_comparison_export
+from .comparison_receipt import (
+    read_comparison_receipt, read_comparison_schema, reproduce_comparison_export as reproduce_export,
+    summarize_comparison_changes, verify_comparison_export, verify_comparison_schema,
+)
 from .delivery import capture_input, json_digest, pipeline_identity, verify_delivery, write_delivery
 from .errors import PipelineInputError, error_code, error_message
 from .files import _format, export_file, quality_source_locations, read_file, snapshot_sqlite
 from .pipeline import run_pipeline
-from .store import Workspace
+from .serialization import browser_json_data, json_data
+from .store import Workspace, page
 
 app = typer.Typer(no_args_is_help=True, invoke_without_command=True,
                   help="HANZIVA DataKit · local data processing")
@@ -237,7 +240,8 @@ def validate(source: Input, rules: Path | None = None, selection: str | None = N
         result = check_quality(frame, checks, weights, include_rule_indices=reproduce_report or issue is not None)
         if reproduce_report:
             expected = config['report']
-            if any(key not in expected or result[key] != expected[key] for key in ('status', 'score', 'dimensions', 'checks', 'issues')):
+            compared_keys = ('status', 'score', 'dimensions', 'checks', 'issues') + (('coverage',) if 'coverage' in expected else ())
+            if any(key not in expected or result[key] != expected[key] for key in compared_keys):
                 raise ValueError('The recalculated quality checks differ from the exported report.')
             result['reproduction'] = {'matched': True, 'input_sha256': origin['sha256'], 'rule_set': config.get('rule_set')}
         if issue is not None:
@@ -321,6 +325,9 @@ def diff(old: Input, new: Input, key: Annotated[list[str], typer.Option("--key")
          offset: Annotated[int, typer.Option(min=0)] = 0,
          limit: Annotated[int, typer.Option(min=1, max=1000)] = 200,
          tolerance: Annotated[str, typer.Option("--tolerance")] = "0",
+         tolerance_unit: Annotated[str | None, typer.Option("--tolerance-unit", help="Record the default tolerance unit as a label.")] = None,
+         field_tolerance: Annotated[list[str] | None, typer.Option("--field-tolerance", help="Set an absolute tolerance as FIELD=VALUE; repeat for other fields.")] = None,
+         field_tolerance_unit: Annotated[list[str] | None, typer.Option("--field-tolerance-unit", help="Record the unit for an overridden field as FIELD=UNIT; repeat as needed.")] = None,
          change_type: Annotated[str | None, typer.Option("--change-type", help="Filter added, removed or modified rows.")] = None,
          filter_file: Annotated[Path | None, typer.Option("--filters", exists=True, dir_okay=False, readable=True,
              help="Read shared source filters from a JSON array or a workbench comparison summary.")] = None,
@@ -331,6 +338,18 @@ def diff(old: Input, new: Input, key: Annotated[list[str], typer.Option("--key")
          column_type: Annotated[list[str] | None, typer.Option("--column-type", help="Lock a field type as FIELD=TYPE; repeat as needed.")] = None):
     """Compare datasets with an optional absolute numeric tolerance."""
     filters = None
+    tolerances = {}
+    for entry in field_tolerance or []:
+        name, separator, value = entry.rpartition('=')
+        if not separator or not name or not value or name in tolerances:
+            raise ValueError('Use --field-tolerance FIELD=VALUE once per field.')
+        tolerances[name] = value
+    units = {}
+    for entry in field_tolerance_unit or []:
+        name, separator, value = entry.rpartition('=')
+        if not separator or not name or not value or name in units:
+            raise ValueError('Use --field-tolerance-unit FIELD=UNIT once per field.')
+        units[name] = value
     if filter_file is not None:
         filters = json.loads(filter_file.read_text(encoding='utf-8-sig'), parse_float=str)
         if isinstance(filters, dict) and isinstance(filters.get('scope'), dict):
@@ -339,13 +358,13 @@ def diff(old: Input, new: Input, key: Annotated[list[str], typer.Option("--key")
             raise ValueError("Use a JSON filter array or a comparison summary containing scope.filters.")
     old_frame = read_cli_input(old, column_type=column_type, all_text=all_text, json_text_columns=json_text_column)
     new_frame = read_cli_input(new, column_type=column_type, all_text=all_text, json_text_columns=json_text_column)
-    result = compare_frames(old_frame, new_frame, key, offset, limit, tolerance, change_type=change_type, filters=filters)
+    result = compare_frames(old_frame, new_frame, key, offset, limit, tolerance, change_type=change_type, filters=filters, column_tolerances=tolerances, column_tolerance_units=units, numeric_tolerance_unit=tolerance_unit)
     if changes_output:
         created = False
         try:
             with changes_output.open("x", encoding="utf-8", newline="\n") as target:
                 created = True
-                for change in iter_diff_changes(old_frame, new_frame, key, tolerance, change_type=change_type, filters=filters):
+                for change in iter_diff_changes(old_frame, new_frame, key, tolerance, change_type=change_type, filters=filters, column_tolerances=tolerances, column_tolerance_units=units, numeric_tolerance_unit=tolerance_unit):
                     target.write(json.dumps(json_data(change), ensure_ascii=False, allow_nan=False) + "\n")
         except BaseException:
             if created:
@@ -474,7 +493,7 @@ def run(pipeline: Input, source: Annotated[Path | None, typer.Option("--input", 
         export_file(result, output_path, **settings)
         details["output"] = str(output_path)
     else:
-        details["preview"] = sample(result, limit=8)['rows']
+        details["preview"] = page(result.lazy(), limit=8, total=result.height)['rows']
     emit(details)
 
 
@@ -520,57 +539,33 @@ def summarize_comparison_export_file(source: Input):
         emit(summarize_comparison_changes(stream))
 
 
+@app.command('verify-comparison-schema')
+@action
+def verify_comparison_schema_file(source: Input, receipt: Annotated[Path, typer.Option('--receipt', help='Comparison export receipt JSON.')]):
+    """Verify separately saved input field types against an export receipt."""
+    if source.stat().st_size > 512 * 1024 * 1024:
+        raise ValueError('Choose a comparison input schema of 512 MiB or less.')
+    result = verify_comparison_schema(read_comparison_schema(source.read_text(encoding='utf-8-sig')), load_json(receipt))
+    emit(result)
+    if not result['matched']:
+        raise typer.Exit(3)
+
+
 @app.command('reproduce-comparison-export')
 @action
 def reproduce_comparison_export(
-    old: Input,
-    new: Input,
     receipt: Annotated[Path, typer.Option('--receipt', help='Comparison export receipt JSON.')],
+    old: Annotated[Path | None, typer.Argument(exists=True, dir_okay=False, readable=True)] = None,
+    new: Annotated[Path | None, typer.Argument(exists=True, dir_okay=False, readable=True)] = None,
+    source: Annotated[list[Path] | None, typer.Option('--source', exists=True, dir_okay=False, readable=True,
+                       help='Original input named in the receipt. Repeat for additional sources.')] = None,
 ):
-    """Reproduce an export from two original imported files and compare its digest."""
-    document = load_json(receipt)
-    expected = comparison_receipt_expectations(document)
-    inputs = document['inputs']
-    references = document['input_versions']
-    if not all(isinstance(item, dict) for item in references):
-        raise ValueError('The receipt is missing original input provenance.')
-    by_side = {item.get('side'): item for item in references}
-    if set(by_side) != {'old', 'new'} or len(by_side) != 2:
-        raise ValueError('The receipt is missing original input provenance.')
-    frames = []
-    with tempfile.TemporaryDirectory(prefix='datakit-comparison-reproduce-') as directory:
-        for side, source in (('old', old), ('new', new)):
-            reference = by_side[side]
-            origin = reference.get('import_source')
-            if type(reference.get('snapshot_position')) is not int or reference['snapshot_position'] != 0 or not isinstance(origin, dict):
-                raise ValueError('Reproduction requires two original import snapshots with recorded provenance.')
-            recorded_hash, recorded_format = origin.get('sha256'), origin.get('format')
-            if (not isinstance(recorded_hash, str) or len(recorded_hash) != 64 or
-                    any(char not in '0123456789abcdefABCDEF' for char in recorded_hash) or not isinstance(recorded_format, str)):
-                raise ValueError('The receipt is missing a valid source hash or format.')
-            kind = _format(Path(), recorded_format)
-            copied = Path(directory) / f'{side}.{kind}'
-            shutil.copyfile(source, copied)
-            with copied.open('rb') as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != recorded_hash.lower():
-                    raise ValueError(f'The {side} source file SHA-256 does not match the receipt.')
-            import_options = {key: origin[key] for key in IMPORT_OPTION_KEYS - {'allow_invalid'} if key in origin}
-            frames.append(read_input(copied, import_options | {'allow_invalid': True}))
-        digest = hashlib.sha256()
-        size = rows = 0
-        for change in iter_diff_changes(frames[0], frames[1], inputs.get('keys'), inputs.get('numeric_tolerance', 0),
-                                        change_type=inputs.get('change_type'), filters=inputs.get('filters')):
-            encoded = (json.dumps(json_data(change), ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n').encode('utf-8')
-            rows += 1
-            size += len(encoded)
-            if rows > MAX_REPORT_ROWS or size > MAX_REPORT_BYTES:
-                raise ValueError('Reproduced comparison exceeds the export size or row limit.')
-            digest.update(encoded)
-    actual = {'sha256': digest.hexdigest(), 'bytes': size, 'rows': rows}
-    matched = actual == expected
-    emit({'matched': matched, 'receipt_engine_version': document.get('engine_version'),
-          'current_engine_version': __version__, 'expected': expected, 'actual': actual})
-    if not matched:
+    """Reproduce the complete comparison from its original files and check its digest."""
+    document = read_comparison_receipt(receipt.read_text(encoding='utf-8-sig'))
+    paths = [path for path in (old, new, *(source or [])) if path is not None]
+    result = reproduce_export(document, paths)
+    emit(result)
+    if not result['matched']:
         raise typer.Exit(3)
 
 
@@ -581,6 +576,7 @@ def serve(
 ):
     """Start the local workbench on http://127.0.0.1:18765."""
     import uvicorn
+    from .api import create_app
 
     uvicorn.run(create_app(workspace), host="127.0.0.1", port=port, proxy_headers=False)
 

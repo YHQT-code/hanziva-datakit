@@ -5,7 +5,18 @@
     "column_types": {"order_id": "text", "customer_id": "text", "amount": "decimal"}
   },
   "steps": [
-    {"op": "deduplicate", "keys": ["order_id"], "method": "last"},
+    {
+      "op": "deduplicate",
+      "keys": ["order_id"],
+      "method": "reviewed",
+      "decisions": [
+        {
+          "group_sha256": "c4e51cb4ff2f9175dc20413eb5b72cb58f6ad16688dfa34a38171c84029d8418",
+          "keep_sha256": "8ad949d3c6c5c01804ae63f2aa3b1ce4b05d2ffa0597f8fc75b083fab4fc9bfe",
+          "reason": "The synthetic settlement record confirms order 00124 was paid in full."
+        }
+      ]
+    },
     {
       "op": "join",
       "binding": "customers",

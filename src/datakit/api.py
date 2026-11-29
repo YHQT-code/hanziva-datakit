@@ -34,17 +34,24 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
-from .analytics import ComparisonKeyError, analyze, diff, iter_diff_changes, iter_quality_issue_rows, profile, quality_issue_rows, validate
+from .analytics import ComparisonKeyError, analyze, comparison_input_schemas, diff, iter_diff_changes, iter_quality_issue_rows, profile, quality_issue_rows, validate
 from .cleaning import transform
-from .comparison_receipt import summarize_comparison_changes, verify_comparison_export
-from .delivery import pipeline_identity, verify_delivery, write_delivery
+from .comparison_receipt import (
+    can_reproduce_comparison, read_comparison_receipt, read_comparison_schema, reproduce_comparison_export,
+    summarize_comparison_changes, verify_comparison_export, verify_comparison_schema,
+)
+from .delivery import json_digest, pipeline_identity, verify_delivery, write_delivery
 from .downloads import DownloadCapacityError, DownloadSpool
+from .duplicate_review import review_duplicate_group
+from .engine_identity import ENGINE_IDENTITY
 from .errors import error_code, error_message
-from .files import BoundedOutput, ExportSizeLimit, _format, _text_options, check_import_size, check_text_encoding, conversion_info, export_file, formula_safe_warnings, import_source_sample, inspect_file, quality_source_locations, read_file, split_rows
-from .limits import MAX_PROCESSING_BYTES, ProcessingLimit
+from .files import BoundedOutput, ExportSizeLimit, _format, _text_options, check_import_size, check_text_encoding, conversion_info, export_file, formula_safe_warnings, import_source_sample, inspect_file, original_source_cell, quality_source_locations, read_file, split_rows
+from .limits import MAX_COMPARISON_RECEIPT_BYTES, MAX_PROCESSING_BYTES, MAX_REPORT_BYTES, MAX_REPORT_ROWS, ProcessingLimit
 from .pipeline import run_pipeline
 from .query import MAX_SQL_EXPORT_BYTES, MAX_SQL_EXPORT_ROWS, QUERY_TIMEOUT_SECONDS, export_query_csv, query_preview, query_sources
+from .replay import comparison_plan, history_branch, recorded_replay_options
 from .row_filters import filter_expression
+from .serialization import browser_json_data, json_data, jsonl_record
 from .store import MissingDataset, SnapshotUnavailable, StaleRevision, Workspace, columns, page
 from .temporal_values import present_temporals
 
@@ -71,8 +78,6 @@ MAX_CONVERSION_DOWNLOADS = 3
 DOWNLOAD_TTL = 5 * 60
 MAX_SQL_DOWNLOADS = 3
 MAX_REPORT_DOWNLOADS = 3
-MAX_REPORT_ROWS = 1_000_000
-MAX_REPORT_BYTES = 512 * 1024 * 1024
 REPORT_TIMEOUT_SECONDS = 120
 SQL_PREVIEW_TTL = 15 * 60
 SQL_PREVIEW_CACHE_BYTES = 128 * 1024 * 1024
@@ -146,24 +151,6 @@ class WorkspaceServerLock:
             self.file = None
 
 
-def json_data(value):
-    if isinstance(value, dict):
-        return {str(key): json_data(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list)):
-        return [json_data(item) for item in value]
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, int) and not isinstance(value, bool) and abs(value) > 2**53 - 1:
-        return str(value)
-    if value is None or isinstance(value, (str, int, bool)):
-        return value
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
-    if isinstance(value, bytes):
-        return value.hex()
-    return str(value)
-
-
 def sql_json_data(value):
     """Preserve non-finite SQL values as text in JSON previews."""
     if isinstance(value, float) and not math.isfinite(value):
@@ -219,17 +206,6 @@ def sql_preview_payload(frame, sources, reason, save_token, cancel_event):
     if preview_json_size({**data, "rows": [], "indices": []}) > SQL_PREVIEW_RESPONSE_BYTES:
         raise ValueError("The SQL preview metadata exceeds the size limit. Select fewer fields or datasets.")
     return data
-
-
-def browser_json_data(value):
-    """Keep non-finite cell values distinct from null without emitting invalid JSON."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return 'NaN' if math.isnan(value) else ('Infinity' if value > 0 else '-Infinity')
-    if isinstance(value, dict):
-        return {str(key): browser_json_data(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [browser_json_data(item) for item in value]
-    return json_data(value)
 
 
 def filename(name):
@@ -303,6 +279,9 @@ def import_preview_payload(source, total, diagnostics, warnings, *, field_offset
         'field_total': len(schema), 'field_matches': len(matching), 'field_offset': offset,
         'field_limit': IMPORT_PREVIEW_FIELDS, 'next_field_offset': next_offset if next_offset < len(matching) else None,
         'flagged_fields': len(flagged), 'omitted_fields': 0,
+        'formula_count': sum(note.get('count', 0) for note in warnings if note['kind'] == 'xlsx_formula_cache'),
+        'formula_missing_cache_count': sum(note.get('missing_cache_count', 0) for note in warnings if note['kind'] == 'xlsx_formula_cache'),
+        'xlsx_error_cell_count': sum(note.get('count', 0) for note in warnings if note['kind'] == 'xlsx_error_cell'),
     }
     remaining_metadata = MAX_IMPORT_PREVIEW_BYTES // 2
     for name in candidates:
@@ -936,6 +915,15 @@ def create_app(root: Path | None = None):
         return dataset
 
     def read_upload(key, settings, *, preview_options=None):
+        accepted = settings.get('accept_formula_cache', False)
+        accepted_errors = settings.get('accept_xlsx_errors', False)
+        if type(accepted) is not bool or type(accepted_errors) is not bool:
+            raise ValueError('Excel warning acceptance must be a boolean.')
+        def require_formula_acceptance(notes):
+            if preview_options is None and not accepted and any(note['kind'] == 'xlsx_formula_cache' for note in notes):
+                raise ValueError('Excel formulas use cached values. Review the formula warnings and explicitly accept the cached values before import.')
+            if preview_options is None and not accepted_errors and any(note['kind'] == 'xlsx_error_cell' for note in notes):
+                raise ValueError('Excel error cells need review. Explicitly accept them before import.')
         record = pending.get(key)
         if record is None:
             raise ValueError("The import preview expired. Select the file again.")
@@ -962,6 +950,7 @@ def create_app(root: Path | None = None):
             try:
                 if preview_options is None:
                     result = pl.read_parquet(cached.path)
+                    require_formula_acceptance(cached.warnings)
                 else:
                     result = import_preview_payload(
                         pl.scan_parquet(cached.path), cached.rows, cached.diagnostics, cached.warnings, **preview_options,
@@ -978,6 +967,7 @@ def create_app(root: Path | None = None):
         frame = read_file(path, **read_options, diagnostics=diagnostics, warnings=import_warnings)
         check_import_size(frame)
         if preview_options is None:
+            require_formula_acceptance(import_warnings)
             return path, frame
 
         diagnostics = [compact_import_note(note) for note in diagnostics]
@@ -1028,6 +1018,10 @@ def create_app(root: Path | None = None):
                               text_columns=settings.get('text_columns') or [])
         if kind in {'xlsx', 'sqlite'}:
             source['selection'] = settings.get('selection') or next(iter(inspect_file(path)['choices']), None)
+        if kind == 'xlsx' and settings.get('accept_formula_cache') is True:
+            source['formula_cache_accepted'] = True
+        if kind == 'xlsx' and settings.get('accept_xlsx_errors') is True:
+            source['xlsx_errors_accepted'] = True
         if kind in {'json', 'jsonl'}:
             source['json_text_columns'] = settings.get('json_text_columns') or []
         if kind in {'csv', 'tsv', 'xlsx'}:
@@ -1223,6 +1217,48 @@ def create_app(root: Path | None = None):
             return {"state": state}
         value, clipping = bounded_preview_cell(cell)
         return {"state": state, "value": value, "clipping": clipping}
+
+    @app.post("/api/datasets/{identifier}/source-cell")
+    async def source_cell(request: Request, identifier: str, revision: int = Form(...), row: int = Form(...),
+                          field: str = Form(...), file: UploadFile = File(...)):
+        try:
+            def locate(*, cancel_event):
+                reference = workspace.source_cell_reference(identifier, revision, row, field)
+                if reference is None:
+                    raise ValueError('The current row cannot be aligned with the original import.')
+                origin = reference['source']
+                if origin.get('format') not in {'csv', 'tsv', 'xlsx'} or not isinstance(origin.get('sha256'), str) or not re.fullmatch(r'[a-fA-F0-9]{64}', origin['sha256']):
+                    raise ValueError('Source cell review requires a recorded CSV, TSV, or Excel import.')
+                with tempfile.TemporaryDirectory(prefix='datakit-source-cell-', dir=scratch_root) as directory:
+                    path = Path(directory) / ('source.' + origin['format'])
+                    digest = hashlib.sha256()
+                    size = 0
+                    with path.open('xb') as output:
+                        while chunk := file.file.read(1024 * 1024):
+                            if cancel_event.is_set():
+                                raise InterruptedError('Source cell review cancelled.')
+                            size += len(chunk)
+                            if size > MAX_UPLOAD:
+                                raise ValueError('Import files up to 256 MiB per file.')
+                            digest.update(chunk)
+                            output.write(chunk)
+                    if digest.hexdigest() != origin['sha256'].lower():
+                        raise ValueError('The selected file SHA-256 does not match the imported source.')
+                    settings = {key: origin[key] for key in ('selection', 'encoding', 'delimiter', 'infer_types', 'text_columns', 'column_types', 'json_text_columns') if key in origin}
+                    frame = read_file(path, **settings, diagnostics=[], warnings=[])
+                    if frame.height != reference['rows'] or field not in frame.columns:
+                        raise ValueError('The original file records could not be aligned with the import.')
+                    value, location = original_source_cell(path, origin, frame, row, field)
+                    raw, clipped = bounded_preview_cell(pl.Series('value', [value]))
+                    parsed, parsed_clipped = bounded_preview_cell(frame.get_column(field).slice(row, 1))
+                    workspace.source_cell_reference(identifier, revision, row, field)
+                    return {'source': origin['name'], 'sha256': digest.hexdigest(), 'raw': raw, 'raw_clipping': clipped,
+                            'parsed': parsed, 'parsed_clipping': parsed_clipped, 'location': location}
+            result = await run_cancelable(request, locate, slots=analysis_slots,
+                                          slot_error='Two analysis or preview tasks are already running. Retry when one finishes.')
+            return Response(status_code=499) if result is None else result
+        finally:
+            await file.close()
 
     @app.get("/api/datasets/{identifier}/history")
     def history(identifier: str):
@@ -1484,8 +1520,7 @@ def create_app(root: Path | None = None):
                     check_cancel()
                     if rows >= MAX_REPORT_ROWS:
                         raise ExportSizeLimit("Report export exceeds the row limit. Narrow the results and retry.")
-                    line = json.dumps(normalize(row), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-                    encoded = line.encode("utf-8") + b"\n"
+                    encoded = jsonl_record(row, normalize)
                     output.write(encoded)
                     if digest is not None:
                         digest.update(encoded)
@@ -1524,10 +1559,21 @@ def create_app(root: Path | None = None):
                     with pipeline_jobs_lock:
                         if cancel_event.is_set():
                             raise InterruptedError('Report export cancelled.')
-                        receipt = {'schema_version': 1, 'receipt_type': 'datakit.comparison_export', 'engine_version': __version__, 'filename': path.name, 'rows': result['rows'], 'bytes': result['bytes'],
+                        receipt = {'schema_version': 1, 'change_encoding_version': 2, 'receipt_type': 'datakit.comparison_export', 'engine_version': __version__, 'engine_identity': ENGINE_IDENTITY, 'filename': path.name, 'rows': result['rows'], 'bytes': result['bytes'],
                                    'sha256': result['sha256'], 'input_versions': job['input_versions'],
                                    'inputs': {key: value for key, value in options.items() if key not in {'operation_id', 'delivery'}}}
-                        finish_comparison_job(job, 'succeeded', 'complete', result={'comparison_export_receipt': receipt})
+                        schema_document = {'schema_version': 1, 'input_schemas': job['comparison_input_schemas']}
+                        receipt['input_schema_sha256'] = json_digest(schema_document)
+                        if job.get('comparison_replay') is not None:
+                            with_replay = receipt | {'replay': job['comparison_replay']}
+                            if preview_json_size(with_replay) <= MAX_COMPARISON_RECEIPT_BYTES:
+                                receipt = with_replay
+                        with_schema = receipt | {'input_schemas': schema_document['input_schemas']}
+                        if preview_json_size(with_schema) <= MAX_COMPARISON_RECEIPT_BYTES:
+                            receipt = with_schema
+                        if preview_json_size(receipt) > MAX_COMPARISON_RECEIPT_BYTES:
+                            raise ValueError('Comparison export receipt exceeds the size limit. Use shorter field names or filters.')
+                        finish_comparison_job(job, 'succeeded', 'complete', result={'comparison_export_receipt': receipt, 'comparison_input_schema': schema_document})
                 handed_off = True
                 if registered:
                     report_progress.pop(operation_id, None)
@@ -1678,6 +1724,17 @@ def create_app(root: Path | None = None):
                                                      max_input_bytes=MAX_PROCESSING_BYTES, check_cancel=check_cancel)
         return frames, versions
 
+    def replay_branch(identifier, expected, position=None):
+        return history_branch(workspace.replay_history(identifier, expected, position))
+
+    def capture_secondary_recipes(steps, versions):
+        """Freeze the secondary recipes while their exact input frames are pinned."""
+        keys = dict.fromkeys(input_id(step) for step in steps if isinstance(step, dict) and step.get('op') in {'join', 'append'})
+        return {key: replay_branch(key, versions[key]['revision']) for key in keys}
+
+    def recorded_clean_step(step, versions):
+        return step | {'_replay': {'secondary': capture_secondary_recipes([step], versions)}}
+
     def require_current_inputs(versions, kind="pipeline"):
         """Check captured versions while the caller holds the workspace lock."""
         target = "the pipeline" if kind == "pipeline" else "the operation"
@@ -1695,6 +1752,44 @@ def create_app(root: Path | None = None):
             raise ValueError("Refresh the dataset before applying a change.")
         return value
 
+    @app.post("/api/datasets/{identifier}/duplicate-review")
+    async def inspect_duplicates(request: Request, identifier: str, options: dict = Body(...)):
+        expected = revision(options)
+        group = options.get("group", 0)
+        offset = options.get("offset", 0)
+        field_offset = options.get("field_offset", 0)
+        if type(field_offset) is not int or field_offset < 0:
+            raise ValueError("Choose a valid duplicate review page.")
+        keys = options.get("keys")
+
+        def inspect(*, cancel_event):
+            def check_cancel():
+                if cancel_event.is_set():
+                    raise InterruptedError("Duplicate review cancelled.")
+
+            frames, _ = workspace.snapshot_inputs(identifier, expected, max_input_bytes=MAX_PROCESSING_BYTES,
+                                                  check_cancel=check_cancel)
+            frame = frames[identifier]
+            result = review_duplicate_group(frame, keys, group=group, offset=offset, limit=IMPORT_PREVIEW_ROWS,
+                                            check_cancel=check_cancel)
+            fields = frame.columns[field_offset:field_offset + IMPORT_PREVIEW_FIELDS]
+
+            def cells(position, names):
+                return [bounded_preview_cell(frame.get_column(name).slice(position - 1, 1)) for name in names]
+
+            if result["group"] is not None:
+                page_group = result["group"]
+                page_group["key_fields"] = keys[:IMPORT_PREVIEW_FIELDS]
+                page_group["key_cells"] = cells(page_group["first_record"], page_group["key_fields"])
+                for candidate in page_group["candidates"]:
+                    candidate["cells"] = cells(candidate["record"], fields)
+            return result | {"fields": fields, "field_count": frame.width, "field_limit": IMPORT_PREVIEW_FIELDS,
+                             "candidate_limit": IMPORT_PREVIEW_ROWS, "revision": expected}
+
+        result = await run_cancelable(request, inspect, slots=analysis_slots,
+                                      slot_error="Two analysis or preview tasks are already running. Retry when one finishes.")
+        return Response(status_code=499) if result is None else result
+
     @app.get("/api/pipeline/schema")
     def pipeline_schema():
         path = Path(__file__).with_name("pipeline-v1.schema.json")
@@ -1705,7 +1800,7 @@ def create_app(root: Path | None = None):
         result, report = transform(frames[identifier], step, other, check_cancel=check_cancel)
         no_change = not report["affected"] and step["op"] in {
             "deduplicate", "drop_missing", "fill_missing", "replace", "trim",
-            "upper", "lower", "strip_special", "mask", "edit",
+            "upper", "lower", "strip_special", "mask", "edit", "edit_by_key",
         }
         preview_only = step["op"] == "outliers" or (step["op"] == "deduplicate" and step.get("method") == "detect")
         return result, report, not (no_change or preview_only)
@@ -1731,7 +1826,9 @@ def create_app(root: Path | None = None):
                     return JSONResponse(pipeline_job_view(existing), status_code=202)
 
         try:
-            frames, versions = snapshot_for(identifier, expected, [step], load_frames=not background)
+            with workspace.lock:
+                frames, versions = snapshot_for(identifier, expected, [step], load_frames=not background)
+                committed_step = recorded_clean_step(step, versions) if not preview and not background else None
         except (StaleRevision, MissingDataset):
             if background:
                 with pipeline_jobs_lock:
@@ -1757,10 +1854,11 @@ def create_app(root: Path | None = None):
                 report_progress({"completed": 0, "total": 2, "phase": "loading inputs"})
                 with workspace.lock:
                     require_current_inputs(input_versions, "cleaning")
-                    frozen, _ = snapshot_for(identifier, expected, [step], check_cancel=check_cancel)
+                    frozen, frozen_versions = snapshot_for(identifier, expected, [step], check_cancel=check_cancel)
+                    recorded = recorded_clean_step(step, frozen_versions)
                 report_progress({"completed": 1, "total": 2, "phase": "applying cleaning step"})
                 result, report, changed = transform_clean(identifier, step, frozen, check_cancel=check_cancel)
-                return result, {"report": report}, step if changed else None
+                return result, {"report": report}, recorded if changed else None
 
             return schedule_workspace_job(identifier, expected, input_versions, verify_preview, work,
                                           job_id=job_id, kind="cleaning", request_key=request_key)
@@ -1771,7 +1869,7 @@ def create_app(root: Path | None = None):
             return json_data({"report": report, "preview": sample(result), "input_versions": input_versions, "preview_token": token})
         if workspace_restoring.is_set():
             raise StaleRevision("Workspace restore started while this operation was running. Preview it again.")
-        dataset = workspace.commit(identifier, expected, result, step) if changed else workspace.get(identifier)
+        dataset = workspace.commit(identifier, expected, result, committed_step) if changed else workspace.get(identifier)
         return json_data({"report": report, "dataset": dataset, "input_versions": input_versions})
 
     def pipeline_job_view(job):
@@ -1935,7 +2033,10 @@ def create_app(root: Path | None = None):
                     if existing is not None:
                         return JSONResponse(pipeline_job_view(existing), status_code=202)
             try:
-                frames, versions = snapshot_for(identifier, expected, steps, number_steps=True)
+                with workspace.lock:
+                    frames, versions = snapshot_for(identifier, expected, steps, number_steps=True)
+                    replay_options = {'secondary': capture_secondary_recipes(steps, versions),
+                                      'options': recorded_replay_options(config)}
             except (StaleRevision, MissingDataset):
                 if request_key is not None:
                     with pipeline_jobs_lock:
@@ -1967,7 +2068,7 @@ def create_app(root: Path | None = None):
                     'inputs': [version | {'rows': frames[key].height} for key, version in versions.items()],
                     'run_engine_version': __version__,
                 }
-                return result, details, {'op': 'pipeline', 'steps': config['steps']}
+                return result, details, {'op': 'pipeline', 'steps': config['steps'], '_replay': replay_options}
 
             return schedule_workspace_job(identifier, expected, actual_versions, verify_preview, work,
                                           job_id=job_id, request_key=request_key)
@@ -2001,12 +2102,9 @@ def create_app(root: Path | None = None):
                     'conversion_filename': (result.get('conversion_receipt') or {}).get('filename'),
                     'has_comparison_receipt': task['kind'] == 'comparison' and task['state'] == 'succeeded' and 'comparison_receipt' in result,
                     'has_comparison_export_receipt': task['kind'] == 'comparison_export' and task['state'] == 'succeeded' and 'comparison_export_receipt' in result,
+                    'has_comparison_input_schema': task['kind'] == 'comparison_export' and task['state'] == 'succeeded' and 'comparison_input_schema' in result,
                     'comparison_export_file': (({key: result['comparison_export_receipt'][key] for key in ('filename', 'rows', 'bytes', 'sha256')} |
-                        {'can_reproduce': len(result['comparison_export_receipt']['input_versions']) == 2 and
-                            {item.get('side') for item in result['comparison_export_receipt']['input_versions']} == {'old', 'new'} and
-                            all(item.get('snapshot_position') == 0 and isinstance(item.get('import_source'), dict) and
-                            isinstance(item['import_source'].get('sha256'), str) and re.fullmatch(r'[a-fA-F0-9]{64}', item['import_source']['sha256']) is not None and
-                            isinstance(item['import_source'].get('format'), str) and item['import_source']['format'] in {'csv', 'tsv', 'xlsx', 'json', 'jsonl', 'parquet', 'sqlite'} for item in result['comparison_export_receipt']['input_versions'])})
+                        {'can_reproduce': can_reproduce_comparison(result['comparison_export_receipt'])})
                         if task['kind'] == 'comparison_export' and 'comparison_export_receipt' in result else None),
                 })
         return receipts
@@ -2020,6 +2118,25 @@ def create_app(root: Path | None = None):
                 raise MissingDataset("Workspace task not found or expired.")
             view = pipeline_job_view(job)
         return json_data(view)
+
+    @app.get('/api/jobs/{job_id}/comparison-export-receipt')
+    def download_comparison_receipt(job_id: str):
+        with pipeline_jobs_lock:
+            job = pipeline_jobs.get(job_id) or workspace.pipeline_task(job_id)
+            receipt = ((job or {}).get('result') or {}).get('comparison_export_receipt')
+            if receipt is None:
+                raise MissingDataset('The comparison export receipt is unavailable.')
+        # Keep exact JSON numbers and the original replay node digests.
+        return JSONResponse(receipt, headers={'Content-Disposition': 'attachment; filename="comparison-export-receipt.json"'})
+
+    @app.get('/api/jobs/{job_id}/comparison-input-schema')
+    def download_comparison_input_schema(job_id: str):
+        with pipeline_jobs_lock:
+            job = pipeline_jobs.get(job_id) or workspace.pipeline_task(job_id)
+            document = ((job or {}).get('result') or {}).get('comparison_input_schema')
+            if document is None:
+                raise MissingDataset('The comparison input schema is unavailable.')
+        return JSONResponse(document, headers={'Content-Disposition': 'attachment; filename="comparison-input-schema.json"'})
 
     @app.post('/api/comparison-exports/summarize')
     async def summarize_uploaded_comparison_export(request: Request, file: UploadFile = File(...)):
@@ -2038,10 +2155,7 @@ def create_app(root: Path | None = None):
     @app.post('/api/comparison-exports/verify')
     async def verify_uploaded_comparison_export(request: Request, receipt_json: str = Form(...), file: UploadFile = File(...)):
         try:
-            try:
-                receipt = json.loads(receipt_json)
-            except (ValueError, TypeError) as error:
-                raise ValueError('Choose a valid comparison export receipt JSON.') from error
+            receipt = read_comparison_receipt(receipt_json)
             def compute(*, cancel_event):
                 def check_cancel():
                     if cancel_event.is_set():
@@ -2052,6 +2166,57 @@ def create_app(root: Path | None = None):
             return Response(status_code=499) if result is None else result
         finally:
             await file.close()
+
+    @app.post('/api/comparison-exports/verify-schema')
+    async def verify_uploaded_comparison_schema(request: Request, receipt_json: str = Form(...), file: UploadFile = File(...)):
+        try:
+            receipt = read_comparison_receipt(receipt_json)
+            def compute(*, cancel_event):
+                chunks = []
+                size = 0
+                while chunk := file.file.read(1024 * 1024):
+                    if cancel_event.is_set():
+                        raise InterruptedError('Comparison schema verification cancelled.')
+                    size += len(chunk)
+                    if size > MAX_REPORT_BYTES:
+                        raise ValueError('Choose a comparison input schema of 512 MiB or less.')
+                    chunks.append(chunk)
+                try:
+                    document = read_comparison_schema(b''.join(chunks).decode('utf-8-sig'))
+                except (UnicodeError, ValueError) as error:
+                    raise ValueError('Choose a valid comparison input schema JSON.') from error
+                return verify_comparison_schema(document, receipt)
+            result = await run_cancelable(request, compute, slots=conversion_slots,
+                                          slot_error='Two conversion or verification tasks are already running. Retry when one finishes.')
+            return Response(status_code=499) if result is None else result
+        finally:
+            await file.close()
+
+    @app.post('/api/comparison-exports/reproduce')
+    async def reproduce_uploaded_comparison_export(request: Request, receipt_json: str = Form(...), files: list[UploadFile] = File(...)):
+        try:
+            receipt = read_comparison_receipt(receipt_json)
+
+            def compute(*, cancel_event):
+                deadline = monotonic() + REPORT_TIMEOUT_SECONDS
+
+                def check_cancel():
+                    if cancel_event.is_set():
+                        raise InterruptedError('Comparison export reproduction cancelled.')
+                    if monotonic() >= deadline:
+                        raise TimeoutError('Comparison reproduction exceeded the 120-second limit.')
+
+                return reproduce_comparison_export(
+                    receipt, [file.file for file in files], scratch_root=scratch_root, max_bytes=MAX_REPORT_BYTES,
+                    max_rows=MAX_REPORT_ROWS, check_cancel=check_cancel,
+                )
+
+            result = await run_cancelable(request, compute, slots=report_slots,
+                                          slot_error='Two report exports are already running. Retry when one finishes.')
+            return Response(status_code=499) if result is None else result
+        finally:
+            for file in files:
+                await file.close()
 
     @app.post('/api/deliveries/verify')
     async def verify_uploaded_delivery(request: Request, file: UploadFile = File(...),
@@ -2518,10 +2683,17 @@ def create_app(root: Path | None = None):
                         if kind == 'comparison_export':
                             item['import_source'] = workspace.import_source_for_snapshot(identifier, expected, item['snapshot_position'])
                         inputs.append(item)
+                    replay = None
+                    if kind == 'comparison_export' and any(item['snapshot_position'] != 0 for item in inputs):
+                        replay = comparison_plan({
+                            item['side']: replay_branch(item['id'], item['revision'], item['snapshot_position'])
+                            for item in inputs
+                        })
                     job = {'id': operation_id, 'kind': kind, 'request_key': settings_fingerprint(options),
                            'state': 'queued', 'progress': 0, 'phase': 'queued', 'created_at': time(),
                            'finished_at': None, 'error': None, 'result': None, 'cancel_event': Event(),
-                           'input_versions': inputs, 'dataset': inputs[0]['id'], 'revision': inputs[0]['revision']}
+                           'input_versions': inputs, 'comparison_replay': replay,
+                           'dataset': inputs[0]['id'], 'revision': inputs[0]['revision']}
                     persist_pipeline_job(job)
                     pipeline_jobs[operation_id] = job
                 finished = sorted((task for task in pipeline_jobs.values() if task['kind'] == kind and
@@ -2564,7 +2736,8 @@ def create_app(root: Path | None = None):
                 old, new, versions = comparison_inputs(options, check_cancel)
                 result = diff(old, new, keys, options.get('offset', 0), options.get('limit', 100),
                               options.get('numeric_tolerance', 0), change_type=options.get('change_type'),
-                              filters=options.get('filters'), check_cancel=check_cancel)
+                              filters=options.get('filters'), column_tolerances=options.get('column_tolerances'),
+                              column_tolerance_units=options.get('column_tolerance_units'), numeric_tolerance_unit=options.get('numeric_tolerance_unit'), check_cancel=check_cancel)
                 check_cancel()
                 output = json_data(result | {"input_versions": versions})
                 if job is not None:
@@ -2572,7 +2745,8 @@ def create_app(root: Path | None = None):
                         check_cancel()
                         receipt = {'inputs': {key: value for key, value in options.items() if key not in {'operation_id', 'offset', 'limit'}},
                                    'input_versions': versions, 'scope': output['scope'], 'added': output['added'],
-                                   'removed': output['removed'], 'modified': output['modified'], 'schema': output['schema']}
+                                   'removed': output['removed'], 'modified': output['modified'], 'schema': output['schema'],
+                                   'input_schemas': output['input_schemas']}
                         finish_comparison_job(job, 'succeeded', 'complete', result={'comparison_receipt': receipt})
                 return output
             except Exception as error:
@@ -2605,9 +2779,12 @@ def create_app(root: Path | None = None):
 
         def changes(check_cancel):
             old, new, _ = comparison_inputs(options, check_cancel)
+            if job is not None:
+                job['comparison_input_schemas'] = comparison_input_schemas(old, new)
             return iter_diff_changes(old, new, keys, options.get("numeric_tolerance", 0),
                                      change_type=options.get("change_type"), filters=options.get('filters'),
-                                     check_cancel=check_cancel)
+                                     column_tolerances=options.get('column_tolerances'),
+                                     column_tolerance_units=options.get('column_tolerance_units'), numeric_tolerance_unit=options.get('numeric_tolerance_unit'), check_cancel=check_cancel)
 
         try:
             response = await export_jsonl(request, options, "dataset-differences.jsonl", changes, json_data, job=job)

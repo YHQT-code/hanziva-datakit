@@ -26,7 +26,7 @@
         <p class="meta">HANZIVA Labs / 数据工具</p>
         <h1 id="project-title" lang="en">DataKit</h1>
         <p class="hero-lead">在本机核对订单数据</p>
-        <p class="lead">查看原文件里的错值、导入时的转换和模板修正后的结果。下一批表格可以重跑同一套规则。</p>
+        <p class="lead">查看原文件里的错值、导入时的转换和模板修正后的结果。用配套的 CSV 和模板在本机复现。</p>
         <div class="actions">
           <a class="button primary" href="#workbench" id="open-example">打开工作台样例</a>
           <a class="touch" href="import_edge_cases.csv" download>下载七行 CSV</a>
@@ -48,7 +48,7 @@
           <input id="stage" type="range" min="0" max="2" value="2" step="1" aria-describedby="stage-note">
           <div id="hero-stages" class="stage-buttons" role="group" aria-label="选择订单处理阶段"></div>
         </div>
-        <figcaption id="stage-note" aria-live="polite">示例模板把第 4 行的金额修正为 0.25，日期修正为 2026-11-03。</figcaption>
+        <figcaption id="stage-note" aria-live="polite">示例模板把订单 00125 的金额修正为 0.25，日期修正为 2026-11-03。</figcaption>
       </figure>
     </section>
 
@@ -75,11 +75,11 @@
       <noscript><p>启用 JavaScript 可在页面切换阶段。也可下载 CSV 和流水线，在本机运行下面的命令。</p></noscript>
       <details class="detail">
         <summary>在自己的 DataKit 中复现</summary>
-        <p>把 CSV 和 JSON 放在同一目录。导入时将订单号和描述锁为文本、金额锁为精确小数、日期锁为日期、is_active 锁为布尔值。查看第 4 行的金额和日期转换失败，再应用模板。</p>
+        <p>使用<a href="#release">本页版本</a>的 DataKit，把本页下载的 CSV 和 JSON 放在同一目录。导入时将订单号和描述锁为文本、金额锁为精确小数、日期锁为日期、is_active 锁为布尔值。${repair_instructions}</p>
         <pre><code>datakit run import_edge_cases.pipeline.json --preview
 datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</code></pre>
         <p>预期输出 7 行，质量分 <strong id="quality-score">98.37</strong>，门槛 <span id="quality-minimum">90</span>。核对 00124 的空值、00126 的空字符串和精确金额，以及 00125 的两项修正。</p>
-        <button type="button" data-brief-service="diagnosis" data-brief-case="workbench" hidden>准备文件诊断简报</button>
+        <div class="actions">${tutorial_link}<button type="button" data-brief-service="diagnosis" data-brief-case="workbench" hidden>准备文件诊断简报</button></div>
       </details>
       <details class="detail" id="monthly-reconciliation">
         <summary>每月对账示例</summary>
@@ -92,14 +92,15 @@ datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</cod
         <pre><code>datakit diff reconciliation_previous.csv reconciliation_current.csv --key order_id --column-type order_id=text --column-type amount=decimal --tolerance 0.01 --changes-output reconciliation.jsonl</code></pre>
         <p>按 JSONL 中的 <code>type</code> 字段计数，应得到新增 00125、删除 00123、修改 00124 各一条。00122 的变动为 1 美分，在容差内。</p>
         <h3>加入客户明细并核验交付包</h3>
-        <p>将下面四个文件保存到同一个目录。流水线保留样例中业务确认的末条订单，按客户编号关联 Excel 工作表，并在输出前检查订单号唯一、客户已匹配、金额非负等规则。</p>
+        <p>将下面的文件保存到同一个目录。${monthly_process}流水线按客户编号关联 Excel 工作表，并检查订单号唯一、客户已匹配及金额非负。</p>
         <div class="actions">
           <a class="touch" href="monthly_orders_previous.csv" download>上月订单（含客户编号）</a>
           <a class="touch" href="monthly_orders_current.csv" download>本月订单（含重复记录）</a>
           <a class="touch" href="monthly_customers.xlsx" download>客户表 XLSX</a>
-          <a class="touch" href="monthly_reconciliation.pipeline.json" download>流水线 JSON</a>
+          ${monthly_previous_download}
+          <a class="touch" href="monthly_reconciliation.pipeline.json" download>本月流水线 JSON</a>
         </div>
-        <pre><code>datakit run monthly_reconciliation.pipeline.json --input monthly_orders_previous.csv --output previous.parquet
+        <pre><code>${monthly_previous_command}
 datakit run monthly_reconciliation.pipeline.json --delivery current.zip
 datakit verify-delivery current.zip
 python -m zipfile -e current.zip current-delivery
@@ -170,12 +171,12 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
 
     <section class="section shell" id="release" aria-labelledby="release-title">
       <header class="section-heading">
-        <div><h2 id="release-title">获取 DataKit</h2><p>版本 ${version} · ${project_status} · <a href="LICENSE.txt">MIT 许可</a></p></div>
+        <div><h2 id="release-title">获取 DataKit</h2><p><span id="case-version">${case_version}</span> · ${project_status} · <a href="LICENSE.txt">MIT 许可</a></p></div>
       </header>
       <div class="actions">${release_links}</div>
       <details class="detail">
         <summary>性能与使用边界</summary>
-        <p>Apple M1 Max、32 GiB 上的 100 万行合成 CSV，从解码到首屏数据中位数 4.17 秒。已导入 Parquet 首屏 8.3 毫秒，筛选排序三次中最长 147.8 毫秒。结果使用系统缓存，计算时间不含浏览器绘制。单文件 Web 上传上限 256 MiB。</p>
+        <p>历史基准 v${benchmark_version}。Apple M1 Max、32 GiB 上的 100 万行合成 CSV，从解码到首屏数据中位数 4.17 秒。已导入 Parquet 首屏 8.3 毫秒，筛选排序三次中最长 147.8 毫秒。结果使用系统缓存，计算时间不含浏览器绘制。单文件 Web 上传上限 256 MiB。</p>
         <p><a href="benchmark.json" download>下载原始基准记录</a></p>
       </details>
     </section>
@@ -200,7 +201,7 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
         <summary>需求简报</summary>
         <p id="brief-source">来源 · 技术服务</p>
         <p>简报保存在本机。请填写任务和验收条件，样本文件可在约定私密渠道后提供。</p>
-        <form id="brief-form" data-version="${version}">
+        <form id="brief-form">
           <label>服务类型<select name="service"><option value="diagnosis">诊断文件问题</option><option value="workflow">定制处理流程</option></select></label>
           <label>任务与预期结果<textarea name="task" rows="3" maxlength="1600" aria-describedby="brief-source" required></textarea></label>
           <div class="brief-fields">
@@ -208,6 +209,7 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
             <label>每批数据量<input name="volume" maxlength="160"></label>
             <label>处理频率<input name="frequency" maxlength="160"></label>
             <label>运行环境<input name="environment" maxlength="160"></label>
+            <label>已安装的 DataKit 版本<input name="installed_version" maxlength="80"></label>
             <label>期望期限<input name="deadline" maxlength="160"></label>
           </div>
           <label>验收条件<textarea name="acceptance" rows="3" maxlength="1600" required></textarea></label>

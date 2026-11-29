@@ -14,16 +14,16 @@ HANZIVA DataKit 是本地优先的开源数据工作台。可用浏览器、命�
 
 ### 安装公开预览版
 
-从 [v0.3.4 发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.4) 下载 Wheel 和同名 SHA-256 文件。使用 Python 3.11 或 3.12，在下载目录核对校验值后安装：
+从 [v0.4.0 发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.4.0) 下载 Wheel 和同名 SHA-256 文件。使用 Python 3.11 或 3.12，在下载目录核对校验值后安装：
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.4-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.4.0-py3-none-any.whl
 datakit serve
 ```
 
-macOS 可用 `shasum -a 256 hanziva_datakit-0.3.4-py3-none-any.whl`，Linux 可用 `sha256sum hanziva_datakit-0.3.4-py3-none-any.whl`，Windows PowerShell 可用 `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.4-py3-none-any.whl`。将计算结果与下载的校验文件比较。首次安装可能需要联网下载依赖。
+macOS 可用 `shasum -a 256 hanziva_datakit-0.4.0-py3-none-any.whl`，Linux 可用 `sha256sum hanziva_datakit-0.4.0-py3-none-any.whl`，Windows PowerShell 可用 `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.4.0-py3-none-any.whl`。将计算结果与下载的校验文件比较。首次安装可能需要联网下载依赖。
 
-打开 [本地工作台](http://127.0.0.1:18765)。侧栏的 **七行订单演练** 可导入内置合成订单并预设教程字段类型。在 **处理流水线** 中可选择 **查看订单演练模板**，核对按行修改的内容后选择 **使用此模板**；也可从本机下载配套流水线。也可以将 [七行订单 CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) 和 [流水线 JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) 下载到同一文件夹，按照[订单教程](docs/edge-case-walkthrough.md)操作。使用教程中的命令行时，请在该文件夹打开终端。Windows 也可将上述命令中的 `python` 换成 `py`。
+打开 [本地工作台](http://127.0.0.1:18765)，按发行页链接的七行订单教程操作。使用已安装版本配套的 CSV 和模板；演练按业务键定位记录，并在编辑前核对预期值。Windows 也可将上述命令中的 `python` 换成 `py`。
 
 ### 从源码构建
 
@@ -36,7 +36,7 @@ python -m pip install -e .
 datakit serve
 ```
 
-打开 [本地工作台](http://127.0.0.1:18765)。首次打开会载入合成零售数据。可通过 **导入数据** 或拖拽添加文件。端口占用时可加 `--port 18766`，也可用 `--workspace PATH` 指定数据目录。
+打开 [本地工作台](http://127.0.0.1:18765)。空工作区可导入自己的文件，也可点击 **开始七行订单演练**，按[当前源码的教程](docs/edge-case-walkthrough.md)操作。端口占用时可加 `--port 18766`，也可用 `--workspace PATH` 指定数据目录。
 
 使用 uv 时可执行 `uv sync` 后再运行 `uv run datakit serve`。前端构建后执行 `uv build --wheel` 可打包 Python 安装文件。容器入口为 `docker compose up --build`，仍通过本机地址访问。
 
@@ -138,7 +138,7 @@ datakit schema
 
 `datakit run --output PATH` 可指定导出位置，同时保留模板的导出设置。相对路径以当前目录为准。[导入与流水线示例](docs/edge-case-walkthrough.md)列出了工作台和 CLI 的预期结果。
 
-格式差异、安装升级与故障诊断见[兼容与支持指南](docs/format-compatibility.md)和[安装排障指南](docs/troubleshooting.md)。`v0.3.3` 公开预览提供 Wheel 与 SHA-256 校验文件，发行验收覆盖 Ubuntu、macOS 和 Windows 上的 Python 3.11 与 3.12。独立用户试用与读屏实际朗读仍待验收。[公开预览发行页](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.3) · [发行验收记录](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46297174901)
+格式差异、安装升级与故障诊断见[兼容与支持指南](docs/format-compatibility.md)和[安装排障指南](docs/troubleshooting.md)。公开预览的 Python、操作系统验收和试用状态见本文开头的发行页。
 
 流水线 v1 JSON Schema 可通过 `datakit schema`、工作台“下载规范”或 `GET /api/pipeline/schema` 获取。其余命令、退出状态码与 SDK 示例见 [英文文档](README.md)。
 

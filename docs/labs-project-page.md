@@ -19,7 +19,7 @@ Open **用散点图核对订单处理范围** to change the order-status filter 
 
 Open **核对格式转换预览和交付文件** to compare the five sampled files with all eight outputs. The page uses the workbench's preview reader and conversion writer and supplies the input CSVs and expected per-file digests. Reproduce the mapping in DataKit, compare the conversion receipt, and follow the recovery steps after a failed preview or interrupted export.
 
-Start a file diagnosis brief from the seven-order case or a workflow brief from the monthly case. The selected service and case follow the visitor into the form. The plain-text download includes the case anchor and DataKit version, plus the task, desired outcome, and acceptance conditions. Format, batch size, frequency, operating environment, and target date can be recorded when known. The form generates the file in the browser without sending the contents.
+Start a file diagnosis brief from the seven-order case or a workflow brief from the monthly case. The selected service and case follow the visitor into the form. The plain-text download includes the case anchor, the DataKit version shown on the page, the task, and the acceptance conditions. Visitors can add their own installed version and environment. The form generates the file in the browser without sending the contents.
 
 ## Build for public source or a release
 
@@ -34,7 +34,7 @@ Use the same source snapshot as the project links. To publish a release, check o
 | `maintainer_url` | HTTPS public profile |
 | `contact_email` | Verified independent Labs technical-service address, when available |
 
-Run `python apps/labs/build.py dist/labs --identity PATH` and publish the generated files. Confirm that logged-out visitors can download the example CSV and template. For a release, also verify public wheel and checksum downloads. Check the private vulnerability report button on GitHub.
+Run `python apps/labs/build.py dist/labs --identity PATH` from a Git checkout with the referenced tag or commit available. The build compares the product sources and examples against that ref. It generates the release and tutorial links together and copies the matching example files. Publish the generated page and assets together. From the published page, verify the example downloads, open the linked tutorial, and save a brief to confirm its case version matches the page. For a release, also verify the public wheel and checksum.
 
 Once the independent technical inbox is configured, the brief form offers **打开邮件草稿**. A short brief opens in the visitor's mail client with its case and version in the body. A long brief is saved as a complete text file, and the draft asks the visitor to attach it. Visitors review and send their own email. Verify the address can receive an external synthetic inquiry before publishing it. Agree on a private channel before requesting sample data.
 
