@@ -93,6 +93,11 @@ button.nav-item, button.catalog-item { justify-content: flex-start; min-height: 
 button.nav-item:hover:not(:disabled), button.catalog-item:hover:not(:disabled) { border-color: transparent; color: var(--text); }
 button.nav-item.active { color: var(--accent); background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 20%, var(--line)); }
 .sidebar-rule { border-top: 1px solid var(--line); margin: 20px 1px 13px; }
+.order-example { padding: 0 10px; font-size: 12px; color: var(--muted); }
+.order-example summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.order-example p { line-height: 1.5; }
+.order-example button, .order-example a { display: block; margin-top: 9px; }
+.order-example a { color: var(--accent); }
 .catalog-title { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 5px 6px; }
 .catalog-title > .bare { color: var(--muted); }
 .catalog-title small { font-family: var(--mono); color: var(--subtle); }

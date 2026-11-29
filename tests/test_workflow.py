@@ -1,6 +1,7 @@
 from hashlib import sha256
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 import json
 import sqlite3
 from zipfile import ZipFile
@@ -20,6 +21,16 @@ from datakit.files import export_file, read_file
 from datakit.store import Workspace, page
 
 CSV = b"id;city;quantity\n1; Paris ;4\n2;Lyon;\n3;Paris;9\n"
+
+
+def test_bundled_order_example_matches_documented_files(tmp_path):
+    examples = Path(__file__).resolve().parents[1] / 'examples'
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        for name in ('import_edge_cases.csv', 'import_edge_cases.pipeline.json'):
+            response = client.get('/api/examples/seven-orders/' + name)
+            assert response.status_code == 200
+            assert response.content == (examples / name).read_bytes()
+        assert client.get('/api/examples/seven-orders/unlisted.json').status_code == 404
 
 
 def test_sqlite_wal_import_requires_standalone_snapshot(tmp_path):

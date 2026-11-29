@@ -75,6 +75,7 @@ export default function App() {
   const [history, setHistory] = useState<History>()
   const [inspectorError, setInspectorError] = useState('')
   const [importFiles, setImportFiles] = useState<File[] | undefined>(() => readImportDraft() ? [] : undefined)
+  const [orderExercise, setOrderExercise] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [catalogMenu, setCatalogMenu] = useState(false)
   const [workspaceMenu, setWorkspaceMenu] = useState(false)
@@ -326,7 +327,9 @@ export default function App() {
     requestAnimationFrame(() => workspaceMenuButton.current?.focus())
   }
   const sizeLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${(bytes / 1024 ** 2).toFixed(2)} MiB`
-  function chooseFiles(files: File[]) { if (files.length) setImportFiles(current => current ?? files.slice(0, 30)) }
+  function chooseFiles(files: File[], exercise = false) {
+    if (files.length && !importFiles) { setOrderExercise(exercise); setImportFiles(files.slice(0, 30)) }
+  }
   async function backupWorkspace() {
     setWorkspaceMenu(false)
     setWorking(true)
@@ -422,6 +425,18 @@ export default function App() {
     finally {setWorking(false)}
   }
 
+  async function importOrderExample() {
+    setWorking(true)
+    try {
+      const response = await fetch('/api/examples/seven-orders/import_edge_cases.csv')
+      if (!response.ok) throw new Error(t('Could not load the bundled order example.', '无法读取内置订单示例。'))
+      const file = new File([await response.blob()], 'import_edge_cases.csv', {type: 'text/csv'})
+      if (sidebar) closeNavigation()
+      chooseFiles([file], true)
+    } catch (failure) {setNotice((failure as Error).message)}
+    finally {setWorking(false)}
+  }
+
   const navigation = <div className="sidebar-inner">
     {narrow ? <div className="sidebar-mobile-heading">
       <h2 id={navigationTitle}>{t('Workspace navigation', '工作区导航')}</h2>
@@ -430,6 +445,13 @@ export default function App() {
     <nav aria-label={t('Data tools', '数据工具')}>
       {tools.map(([value, en, zh, Icon]) => <button key={value} className={'nav-item' + (view === value ? ' active' : '')} aria-current={view === value ? 'page' : undefined} onClick={() => navigate(value)}><Icon size={17}/><span>{t(en, zh)}</span></button>)}
     </nav>
+    <div className="sidebar-rule"/>
+    <details className="order-example">
+      <summary>{t('Seven-order exercise', '七行订单演练')}</summary>
+      <p>{t('Synthetic data. Review the preset field types and conversion warnings in the import preview, then review the order exercise template in Pipelines.', '使用合成数据。先在导入预览中核对预设字段类型和转换警告，再到处理流水线查看订单演练模板。')}</p>
+      <button type="button" disabled={working || busy} onClick={() => void importOrderExample()}>{t('Import sample orders', '导入示例订单')}</button>
+      <a href="/api/examples/seven-orders/import_edge_cases.pipeline.json" download>{t('Download pipeline JSON', '下载流水线 JSON')}</a>
+    </details>
     <div className="sidebar-rule"/>
     <div className="catalog-title"><button className="bare" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>{expanded ? <ChevronDown size={15}/> : <ChevronRight size={15}/>} {t('Datasets', '数据集')} <small>{datasets.length}</small></button>
       <button className="icon-button" aria-label={t('Add dataset', '添加数据集')} onClick={() => {
@@ -616,7 +638,7 @@ export default function App() {
       </div>
     </footer>
     {dragging && <div className="drop-overlay"><CloudUpload size={38}/><strong>{t('Drop files to import', '松开以导入文件')}</strong></div>}
-    {importFiles && <ImportDialog files={importFiles} lang={lang} onDone={imported} onClose={() => setImportFiles(undefined)}/>}
+    {importFiles && <ImportDialog files={importFiles} lang={lang} orderExercise={orderExercise} onDone={imported} onClose={() => setImportFiles(undefined)}/>}
     {historyCleanup && <HistoryCleanupDialog datasets={datasets} selected={dataset?.id} pendingFiles={storage?.pending_history_files ?? 0}
       lang={lang} onClose={closeHistoryCleanup} onCleaned={historyCleaned} />}
     {taskHistory && <TaskHistoryDialog lang={lang} onClose={() => {

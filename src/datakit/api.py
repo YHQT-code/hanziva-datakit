@@ -860,6 +860,16 @@ def create_app(root: Path | None = None):
     def datasets():
         return workspace.list()
 
+    @app.get("/api/examples/seven-orders/{name}")
+    def seven_order_example(name: str):
+        files = {
+            'import_edge_cases.csv': 'text/csv; charset=utf-8',
+            'import_edge_cases.pipeline.json': 'application/json',
+        }
+        if name not in files:
+            raise HTTPException(status_code=404, detail='Example file not found.')
+        return FileResponse(Path(__file__).with_name('example_data') / name, media_type=files[name], filename=name)
+
     @app.post("/api/demo")
     def demo():
         with workspace.lock:

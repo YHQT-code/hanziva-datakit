@@ -26,6 +26,9 @@ def post(base, path, payload):
 
 def verify_order_workflow(base, root):
     assert request(base, '/api/version') == {'version': __version__}
+    for name in ('import_edge_cases.csv', 'import_edge_cases.pipeline.json'):
+        with urlopen(base + '/api/examples/seven-orders/' + name, timeout=15) as response:
+            assert response.read() == (EXAMPLES / name).read_bytes(), name
     template = EXAMPLES / 'import_edge_cases.pipeline.json'
     config = json.loads(template.read_text(encoding='utf-8'))
     source = EXAMPLES / config['input']

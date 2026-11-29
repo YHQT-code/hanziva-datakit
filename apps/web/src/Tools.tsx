@@ -2341,6 +2341,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
   const [reviewed, setReviewed] = useState('')
   const [result, setResult] = useState<ChangeResult>()
   const [textEditor, setTextEditor] = useState<string>()
+  const [orderTemplate, setOrderTemplate] = useState(false)
   const [notice, setNotice] = useState('')
   const [jobProgress, setJobProgress] = useState<PipelineJob>()
   const [previewVersions, setPreviewVersions] = useState<ChangeResult['input_versions']>()
@@ -2450,6 +2451,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
       setPreviewVersions(undefined)
       setResult(undefined)
       setTextEditor(undefined)
+      setOrderTemplate(false)
       setNotice('')
     } catch (error) {
       setNotice(localizeError(error instanceof Error ? error.message : String(error), lang))
@@ -2614,7 +2616,15 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
     <Section title={t('Pipeline template', '流水线模板')} actions={<>
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={async event => { const selected = event.target.files?.[0]; event.target.value = ''; if (selected) { try { load(await selected.text()) } catch (error) { setNotice(String(error)) } } }} />
       <button disabled={action.busy} onClick={() => file.current?.click()}><Upload size={14} />{t('Load JSON', '载入 JSON')}</button>
-      <button disabled={action.busy || inputOptionsDirty || hasUnappliedStepInputOptions} onClick={() => { setNotice(''); setTextEditor(JSON.stringify(portableConfig(), null, 2)) }}><FileJson size={14} />{t('Edit JSON', '编辑 JSON')}</button>
+      <button disabled={action.busy || inputOptionsDirty || hasUnappliedStepInputOptions} onClick={() => { setNotice(''); setOrderTemplate(false); setTextEditor(JSON.stringify(portableConfig(), null, 2)) }}><FileJson size={14} />{t('Edit JSON', '编辑 JSON')}</button>
+      <button disabled={action.busy || textEditor !== undefined || inputOptionsDirty || hasUnappliedStepInputOptions} onClick={async () => {
+        const text = await action.run(async signal => {
+          const response = await fetch('/api/examples/seven-orders/import_edge_cases.pipeline.json', {signal})
+          if (!response.ok) throw new Error(await responseError(response))
+          return response.text()
+        })
+        if (text !== undefined) { setNotice(''); setOrderTemplate(true); setTextEditor(text) }
+      }}>{t('Review order exercise template', '查看订单演练模板')}</button>
       <button disabled={inputOptionsDirty || hasUnappliedStepInputOptions} onClick={() => saveJSON(portableConfig(), 'pipeline.json')}><Download size={14} />{t('Save JSON', '保存 JSON')}</button>
       <button disabled={action.busy} onClick={async () => { const schema = await action.run(signal => api<Record<string, unknown>>('/pipeline/schema', signal)); if (schema) saveJSON(schema, 'pipeline-v1.schema.json') }}><Download size={14} />{t('Download schema', '下载规范')}</button>
     </>}>
@@ -2632,9 +2642,10 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, t }: Context) 
         {inputOptionsError && <p className="tool-error" role="alert">{inputOptionsError}</p>}
       </details>
       {textEditor !== undefined && <div className="tool-json-editor">
+        {orderTemplate && <p role="status">{t('This example edits specific row positions. Use it only with the seven synthetic order rows; review the template before choosing “Use this template”. Applying it replaces the current pipeline configuration.', '此示例按固定行位置修改数据，只适用于七行合成订单。请先核对模板，再选择“使用此模板”；使用后会替换当前流水线配置。')}</p>}
         <Field label={t('Pipeline JSON', '流水线 JSON')}><textarea rows={12} value={textEditor} onChange={e => setTextEditor(e.target.value)} spellCheck={false} /></Field>
         <div className="tool-actions">
-          <button onClick={() => { setTextEditor(undefined); setNotice('') }}>{t('Close editor', '关闭编辑器')}</button>
+          <button onClick={() => { setTextEditor(undefined); setOrderTemplate(false); setNotice('') }}>{t('Close editor', '关闭编辑器')}</button>
           <button className="primary" onClick={() => load(textEditor)}>{t('Use this template', '使用此模板')}</button>
         </div>
       </div>}

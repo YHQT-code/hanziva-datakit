@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "input": "import_edge_cases.csv",
+  "input_options": {
+    "allow_invalid": true,
+    "column_types": {
+      "order_id": "text",
+      "description": "text",
+      "amount": "decimal",
+      "is_active": "boolean",
+      "event_date": "date"
+    }
+  },
+  "steps": [
+    {"op": "edit", "column": "amount", "row": 2, "value": "0.25"},
+    {"op": "edit", "column": "event_date", "row": 2, "value": "2026-11-03"}
+  ],
+  "rules": [
+    {"type": "required", "column": "order_id"},
+    {"type": "unique", "column": "order_id"},
+    {"type": "required", "column": "event_date"}
+  ],
+  "profile": true,
+  "minimum_score": 90
+}

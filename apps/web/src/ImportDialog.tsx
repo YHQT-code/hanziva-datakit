@@ -23,7 +23,7 @@ type Unstaged = {name: string; reviewSheets?: boolean; wasExpired?: boolean}
 type Draft = {version: 1; entries: Entry[]; reviewed: Record<string, string>; unstaged?: (string | Unstaged)[]}
 type StageFailure = Unstaged & {file?: File; error: string}
 type UploadStatus = {staged: boolean; file_committed: boolean; sheets_committed: string[]; datasets: Dataset[]}
-type Props = {files: File[]; lang: Lang; onDone: (items: Dataset[]) => void; onClose: () => void}
+type Props = {files: File[]; lang: Lang; orderExercise?: boolean; onDone: (items: Dataset[]) => void; onClose: () => void}
 const DRAFT_KEY = 'datakit.import-draft'
 const SQLITE_WAL_ERROR = 'SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.'
 const IMPORT_EXPIRED = 'The import preview expired. Select the file again.'
@@ -47,7 +47,7 @@ function saveDraft(entries: Entry[], reviewed: Record<string, string>, unstaged:
   } catch { /* Session storage is optional. */ }
 }
 
-export default function ImportDialog({files, lang, onDone, onClose}: Props) {
+export default function ImportDialog({files, lang, orderExercise = false, onDone, onClose}: Props) {
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
   const [draft] = useState(() => files.length === 0 ? readImportDraft() : undefined)
   const [restored, setRestored] = useState(!draft)
@@ -112,7 +112,8 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
             return
           }
           tokens.current.add(upload.token)
-          staged.push({upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []})
+          const column_types: Entry['column_types'] = orderExercise ? {__default__: {order_id: 'text', description: 'text', amount: 'decimal', is_active: 'boolean', event_date: 'date'}} : {}
+          staged.push({upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types, json_text_columns: []})
           setEntries([...staged])
         } catch (error) {
           if (cancelled) return
@@ -400,6 +401,7 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
         `上次导入：已添加 ${lastImport.imported} 个数据集，${lastImport.failed} 项在提交时失败。未暂存文件和未解决的失败项保留在下方。`,
       )}</p>}
       {pending && <p className="inline-status" role="status"><LoaderCircle className="spin" size={16}/>{draft && !restored ? t('Recovering import…', '正在恢复导入…') : t('Reading files…', '正在读取文件…')}</p>}
+      {orderExercise && <p role="status">{t('Synthetic order exercise: field types are preset for the tutorial. Review the conversion warnings before importing; you can change the locks.', '合成订单演练：已按教程预设字段类型。导入前请核对转换警告，也可以调整类型锁定。')}</p>}
       {restoreError && <div className="error-banner" role="alert">{restoreError} <button disabled={pending || loading} onClick={() => void (retryLiveRecovery ? recoverDraft({version: 1, entries, reviewed}, true) : recoverDraft())}>{t('Retry recovery', '重试恢复')}</button></div>}
       {recovery && <p role="status">{t(
         `Import recovered. Available commit receipts ${recovery.finished}. Newly detected expired staged items ${recovery.unavailable}. Expired receipts cannot confirm whether an earlier import succeeded.`,

@@ -14,16 +14,16 @@ For a SQLite database in WAL mode, first run `datakit snapshot-sqlite /path/to/s
 
 ### Install the public preview
 
-Download the wheel and its SHA-256 file from the [v0.3.3 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.3). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
+Download the wheel and its SHA-256 file from the [v0.3.4 release](https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.3.4). With Python 3.11 or 3.12, check the wheel against the downloaded checksum, then run these commands in the download directory:
 
 ```sh
-python -m pip install ./hanziva_datakit-0.3.3-py3-none-any.whl
+python -m pip install ./hanziva_datakit-0.3.4-py3-none-any.whl
 datakit serve
 ```
 
-Use `shasum -a 256 hanziva_datakit-0.3.3-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.3-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.3-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
+Use `shasum -a 256 hanziva_datakit-0.3.4-py3-none-any.whl` on macOS, `sha256sum hanziva_datakit-0.3.4-py3-none-any.whl` on Linux, or `Get-FileHash -Algorithm SHA256 .\hanziva_datakit-0.3.4-py3-none-any.whl` in Windows PowerShell. Installing dependencies may require an internet connection. On Windows, `py` may be used in place of `python`.
 
-Open the [local workbench](http://127.0.0.1:18765). Download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) into the same folder, then follow the [order walkthrough](docs/edge-case-walkthrough.md). For its CLI commands, open a terminal in that folder.
+Open the [local workbench](http://127.0.0.1:18765). The sidebar’s **Seven-order exercise** can import the bundled synthetic orders with tutorial field types preset. In **Pipelines**, choose **Review order exercise template**, inspect its fixed-row edits, and choose **Use this template**. The matching pipeline can also be downloaded locally. Alternatively, download the [seven-order CSV](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.csv) and [pipeline JSON](https://yhqt-code.github.io/hanziva-datakit/import_edge_cases.pipeline.json) into the same folder, then follow the [order walkthrough](docs/edge-case-walkthrough.md). For its CLI commands, open a terminal in that folder.
 
 ### Build from source
 

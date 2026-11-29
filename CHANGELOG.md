@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4 (public preview)
+
+- Bundle the synthetic seven-order sample and pipeline in the workbench for offline use.
+- Review and load the seven-order pipeline directly in the workbench, with a warning about its fixed row positions.
+
 ## 0.3.3 (public preview)
 
 - Retain unstaged file names across a page reload so interrupted or failed batch inputs can be reselected.

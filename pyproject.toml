@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hanziva-datakit"
-version = "0.3.3"
+version = "0.3.4"
 description = "Local-first workbench for exploring, cleaning, validating, and transforming data."
 readme = "README.md"
 requires-python = ">=3.11"
