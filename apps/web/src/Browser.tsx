@@ -59,6 +59,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
   const [fieldError, setFieldError] = useState<{base: Page; fields: string[]; message: string}>()
   const [fieldRetry, setFieldRetry] = useState(0)
   const [editError, setEditError] = useState('')
+  const [offscreenSave, setOffscreenSave] = useState<{row: number; revision: number}>()
   const [editing, setEditing] = useState<{row: number; column: Column; value: string; isNull: boolean}>()
   const [expanded, setExpanded] = useState<{row: number; column: Column; value: unknown}>()
   const [activeCell, setActiveCell] = useState<GridPosition>({row: 0, column: dataset.columns[0]?.name ?? ''})
@@ -84,6 +85,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
   const targetHandled = useRef<typeof target>(undefined)
   const appliedFilterTarget = useRef<typeof filterTarget>(undefined)
   const {id, revision} = dataset
+  const rowNumberWidth = Math.max(ROW_NUMBER_WIDTH, dataset.rows.toLocaleString().length * 7 + 14)
   const fieldNames = useMemo(() => new Set(dataset.columns.map(column => column.name)), [dataset.columns])
   const validSort = sort && fieldNames.has(sort.name) ? sort : undefined
   const query = useMemo<RowQuery>(() => ({
@@ -101,14 +103,14 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
     const columns = [...fixed, ...scrolling]
     const starts: number[] = []
     const ends: number[] = []
-    let gridWidth = ROW_NUMBER_WIDTH
+    let gridWidth = rowNumberWidth
     for (const column of columns) {
       starts.push(gridWidth)
       gridWidth += Math.max(typeMark(column.dtype) === '#' ? 95 : 109, Math.min(216, column.name.length * 8 + 60))
       ends.push(gridWidth)
     }
     return {columns, pinnedCount: fixed.length, starts, ends, gridWidth}
-  }, [dataset.columns, hidden, pinned])
+  }, [dataset.columns, hidden, pinned, rowNumberWidth])
   const result = loaded?.page
   const shownOffset = loaded?.query.offset ?? offset
   const rows = result?.rows ?? []
@@ -118,7 +120,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
   // Leave space to read a scrolling cell even if the saved pins exceed this viewport.
   const fixedCount = gridWidth <= viewport.width ? pinnedCount :
     Math.min(pinnedCount, firstColumnEndingAfter(ends, viewport.width - 95))
-  const fixedWidth = ends[fixedCount - 1] ?? ROW_NUMBER_WIDTH
+  const fixedWidth = ends[fixedCount - 1] ?? rowNumberWidth
   const firstVisible = firstColumnEndingAfter(ends, viewport.left + fixedWidth - COLUMN_OVERSCAN)
   const afterVisible = firstColumnEndingAfter(starts, viewport.left + viewport.width + COLUMN_OVERSCAN)
   const {renderedColumns, grid} = useMemo(() => {
@@ -128,8 +130,8 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
     for (let index = firstVisible; index < afterVisible; index++) indices.add(index)
 
     // A single track stands in for each contiguous group outside the rendered window.
-    const tracks = [`${ROW_NUMBER_WIDTH}px`]
-    let previousEnd = ROW_NUMBER_WIDTH
+    const tracks = [`${rowNumberWidth}px`]
+    let previousEnd = rowNumberWidth
     const renderedColumns = [...indices].sort((a, b) => a - b).map(index => {
       if (starts[index] > previousEnd) tracks.push(`${starts[index] - previousEnd}px`)
       const width = ends[index] - starts[index]
@@ -142,7 +144,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
     })
     if (previousEnd < gridWidth) tracks.push(`${gridWidth - previousEnd}px`)
     return {renderedColumns, grid: tracks.join(' ')}
-  }, [activeColumnIndex, afterVisible, columns, ends, firstVisible, fixedCount, gridWidth, starts])
+  }, [activeColumnIndex, afterVisible, columns, ends, firstVisible, fixedCount, gridWidth, rowNumberWidth, starts])
   const firstBatch = Math.floor(firstVisible / COLUMN_BATCH)
   const lastBatch = Math.floor((afterVisible - 1) / COLUMN_BATCH)
   const fixedBatch = Math.floor((fixedCount - 1) / COLUMN_BATCH)
@@ -243,6 +245,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
       if (destination?.offset === offset) {
         focusAfterLoad.current = null
         const sourceIndex = destination.sourceRow === undefined ? -1 : page.indices.indexOf(destination.sourceRow)
+        setOffscreenSave(destination.sourceRow !== undefined && sourceIndex < 0 ? {row: destination.sourceRow + 1, revision: query.revision} : undefined)
         focusRequested.current = container.current?.contains(document.activeElement) ?? false
         setActiveCell({row: sourceIndex < 0 ? destination.row : sourceIndex, column: destination.column})
       } else if (!container.current?.contains(document.activeElement)) {
@@ -262,6 +265,13 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
     }).finally(() => {if (!controller.signal.aborted) setLoading(false)})
     return () => controller.abort()
   }, [fieldNames, id, offset, query, target])
+
+  useEffect(() => {
+    if (!offscreenSave) return
+    if (revision !== offscreenSave.revision || (loaded?.query === query && loaded.page.indices.includes(offscreenSave.row - 1))) {
+      setOffscreenSave(undefined)
+    }
+  }, [loaded, offscreenSave, query, revision])
 
   useEffect(() => {
     if (!result?.indices.length || loaded?.query !== query || missingFields.every(field => extra?.fields.has(field))) return
@@ -473,6 +483,10 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
         <button type="button" onClick={() => {setFilters([]); setDraft([]); setOffset(0); closeFilters()}}>{t('Clear', '清除')}</button>
         <button type="submit" className="primary">{t('Apply', '应用')}</button></div>
     </form>}
+    {offscreenSave !== undefined && <div className="inline-status" role="status">
+      {t(`Saved dataset row ${offscreenSave.row.toLocaleString()} is outside the current page or filter. Adjust the search, filters, or sort to find it.`, `已保存的数据集第 ${offscreenSave.row.toLocaleString()} 行不在当前页或筛选结果中。可调整搜索、筛选或排序后查找。`)}
+      {' '}<button type="button" className="bare" onClick={() => setOffscreenSave(undefined)}>{t('Dismiss', '关闭提示')}</button>
+    </div>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {fieldError && fieldError.base === result && fieldError.fields === missingFields && <div className="error-banner" role="alert">
       {fieldError.message} <button onClick={() => setFieldRetry(current => current + 1)}>{t('Retry loading fields', '重新加载字段')}</button>
@@ -486,7 +500,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
         aria-rowcount={total + 1} aria-colcount={columns.length + 1} aria-busy={loading}
         tabIndex={columns.length ? undefined : 0} style={{minWidth: gridWidth}}>
         <div className="grid-head grid-line" role="row" aria-rowindex={1} style={{gridTemplateColumns: grid}}>
-          <div className="row-number sticky-col" role="columnheader" aria-label={t('Row number', '行号')} aria-colindex={1}>#</div>
+          <div className="row-number sticky-col" role="columnheader" aria-label={t('Dataset row number', '数据集行号')} title={t('Dataset row number', '数据集行号')} aria-colindex={1}>#</div>
           {renderedColumns.map(({column, index, className, style}) => <div key={column.name} role="columnheader" aria-colindex={index + 2}
             aria-sort={validSort?.name === column.name ? validSort.descending ? 'descending' : 'ascending' : undefined}
             className={className + (column.name === selected ? ' selected-column' : '')}
@@ -504,11 +518,12 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
         {rows.length ? <div className="virtual-rows" role="rowgroup" style={{height: virtualizer.getTotalSize()}}>
           {virtualizer.getVirtualItems().map(item => {
             const row = rows[item.index]
+            const sourceRow = result!.indices[item.index] + 1
             const current = item.index === currentRow
             return <div className={'grid-line data-row' + (current ? ' current' : '')} role="row"
               aria-current={current || undefined} aria-rowindex={shownOffset + item.index + 2} key={item.key}
               style={{transform: 'translateY(' + (item.start - 37) + 'px)', height: item.size, gridTemplateColumns: grid}}>
-              <div role="rowheader" aria-colindex={1} className="row-number sticky-col">{(shownOffset + item.index + 1).toLocaleString()}</div>
+              <div role="rowheader" aria-colindex={1} className="row-number sticky-col">{sourceRow.toLocaleString()}</div>
               {renderedColumns.map(({column, index, className, style}) => {
                 const initial = initialFields.has(column.name)
                 const available = initial || extra?.fields.has(column.name) === true
@@ -521,7 +536,7 @@ export default function Browser({dataset, lang, hidden, pinned, selected, onColu
                 const spokenValue = cellText.length > 320 ? cellText.slice(0, 320) + '…' : cellText
                 return <div role="gridcell" aria-colindex={index + 2} key={column.name} title={cellText}
                   data-cell-index={item.index} data-cell-column-index={index} aria-busy={!available || undefined}
-                  aria-label={t(`${column.name}, row ${shownOffset + item.index + 1}, value ${spokenValue}`, `${column.name}，第 ${shownOffset + item.index + 1} 行，值 ${spokenValue}`)}
+                  aria-label={t(`${column.name}, dataset row ${sourceRow}, value ${spokenValue}`, `${column.name}，数据集第 ${sourceRow} 行，值 ${spokenValue}`)}
                   className={'data-cell' + className + (!available || value == null ? ' null' : emptyString ? ' empty-string' : '') +
                     (/^(U?Int|Float|Decimal)/.test(column.dtype) ? ' numeric' : '') + (/(^|_)id$/i.test(column.name) ? ' key-field' : '')}
                   style={style}

@@ -3,7 +3,7 @@ import type { Lang } from './client'
 const known: Record<string, string> = {
   'Provide up to 20 comparison filters.': '最多可使用 20 个对比筛选条件。',
   'Each comparison filter needs a field and an operator.': '每个对比筛选都需要字段和运算符。',
-  'Comparison filter fields must have the same name and type in both datasets.': '对比筛选字段在两个数据集中的名称和类型必须相同。',
+  'Comparison filter fields must have the same name and compatible types in both datasets.': '对比筛选字段在两个数据集中的名称必须相同，类型必须兼容。',
   'Provide a scalar value for the comparison filter.': '请为对比筛选输入文本、数值或布尔值。',
   'A comparison filter value is incompatible with its field type.': '对比筛选的值与字段类型不兼容。',
   'Cleaning settings changed after preview. Preview the operation again before applying it.': '清洗设置在预览后发生变化，请重新预览后再应用。',
@@ -46,6 +46,27 @@ const known: Record<string, string> = {
   'The service stopped before the task committed; the previous dataset revision is intact.': '任务提交前服务已停止，数据集保留此前版本。',
   'A cleaning input was removed. Preview the operation again before applying it.': '清洗输入已被移除，请重新预览后再应用。',
   'Workspace task not found or expired.': '工作区任务不存在或已过期。',
+  'Provide a valid SHA-256 value.': '请提供有效的 SHA-256 校验值。',
+  'Choose a version 1 comparison export receipt.': '请选择版本 1 的对比导出回执。',
+  'The comparison export receipt is incomplete or invalid.': '对比导出回执不完整或格式无效。',
+  'Choose a valid comparison export receipt JSON.': '请选择有效的对比导出回执 JSON。',
+  'Choose a comparison export of 512 MiB or less.': '请选择不超过 512 MiB 的对比导出文件。',
+  'Choose a comparison export of one million rows or less.': '请选择不超过 100 万行的对比导出文件。',
+  'Invalid comparison operation ID.': '对比任务 ID 无效。',
+  'Choose comparison inputs and their current revisions.': '请选择对比输入及其当前版本。',
+  'This comparison task ID was already used. Check workspace task history.': '此对比任务 ID 已使用，请查看工作区任务历史。',
+  'The service stopped before the comparison finished. Run it again; the input data was not changed.': '服务在对比完成前停止。请重新对比；输入数据未更改。',
+  'The service stopped before the comparison export was prepared. Export it again; the input data was not changed.': '服务在对比明细准备完成前停止。请重新导出；输入数据未更改。',
+  'Provide valid quality evidence settings.': '请提供有效的质量异常设置。',
+  'Source locations require an original CSV, TSV, or Excel import snapshot.': '定位源文件行需要原始 CSV、TSV 或 Excel 导入快照。',
+  'The import source has no valid recorded SHA-256.': '导入来源没有有效的 SHA-256 记录。',
+  'The selected file SHA-256 does not match the imported source.': '所选文件的 SHA-256 与导入来源不一致。',
+  'The imported snapshot differs from the original file with its recorded settings.': '按记录的设置重新解析原文件后，结果与导入快照不同。',
+  'Source location verification exceeds the processing size limit.': '来源行核验超过处理大小限制。',
+  'Choose a valid history snapshot.': '请选择有效的历史快照。',
+  'Choose a valid history snapshot and row.': '请选择有效的历史快照和记录。',
+  'The selected history snapshot is no longer available.': '所选历史快照已不可用，请刷新后重新选择。',
+  'Choose one dataset and its current revision for history comparison.': '历史对比需要选择同一数据集及其当前版本。',
   'This pipeline task ID was already used for a different request.': '此流水线任务 ID 已用于其他请求。',
   'The pipeline output revision does not match this receipt.': '流水线输出版本与该任务回执不一致。',
   'An expected output SHA-256 must contain 64 hexadecimal characters.': '预期结果 SHA-256 应为 64 个十六进制字符。',
@@ -440,6 +461,10 @@ export function localizeError(message: string, lang?: Lang): string {
   if (match) return `未知导入选项：${match[1]}。`
   match = message.match(/^(selection|encoding|delimiter) must be (text|one character)\.$/)
   if (match) return `${match[1]} 必须为${match[2] === 'text' ? '文本' : '单个字符'}。`
+  match = message.match(/^Invalid comparison JSON on line (\d+)\.$/)
+  if (match) return `第 ${match[1]} 行不是有效的对比 JSON。`
+  match = message.match(/^Invalid comparison change type on line (\d+)\.$/)
+  if (match) return `第 ${match[1]} 行的对比变化类型无效。`
   if (message.startsWith('SQL query failed: ')) return `SQL 查询失败：${message.slice('SQL query failed: '.length)}`
   return message
 }

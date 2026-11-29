@@ -2024,6 +2024,8 @@ def test_report_cancellation_after_writing_removes_partial_file(tmp_path, monkey
         result = response.result(timeout=5)
         assert result.status_code == 400 and result.json()["error"]["code"] == "cancelled"
         assert client.get(path + "/progress").status_code == 404
+        task = payload(client.get('/api/jobs/' + operation))
+        assert task['state'] == 'cancelled' and task['result'] is None
         assert not list(scratch.glob("datakit-report-export-*"))
 
 
@@ -2718,3 +2720,501 @@ def test_workspace_restore_rejects_corrupt_archive_without_touching_target(tmp_p
     else:
         raise AssertionError("A corrupt backup should fail verification")
     assert not target.exists()
+
+
+def test_compare_saved_snapshot_with_current_dataset(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    initial = workspace.add('orders', pl.DataFrame({'order_id': ['001', '002'], 'status': ['pending', 'paid']}))
+    updated = workspace.commit(initial['id'], initial['revision'],
+        pl.DataFrame({'order_id': ['001', '003'], 'status': ['paid', 'pending']}), {'op': 'edit'})
+    options = {'old_id': initial['id'], 'new_id': initial['id'], 'old_revision': updated['revision'],
+               'new_revision': updated['revision'], 'old_position': 0, 'keys': ['order_id']}
+    with TestClient(create_app(root)) as client:
+        history = payload(client.get(f"/api/datasets/{initial['id']}/history"))
+        assert history['revision'] == updated['revision'] and history['position'] == 1
+        assert 'columns' not in history['steps'][0]
+        schema = payload(client.get(f"/api/datasets/{initial['id']}/history/0/schema", params={'revision': updated['revision']}))
+        assert [field['name'] for field in schema['columns']] == ['order_id', 'status']
+        result = payload(client.post('/api/compare', json=options))
+        assert (result['added'], result['removed'], result['modified']) == (1, 1, 1)
+        assert result['input_versions']['old']['snapshot_position'] == 0
+        assert result['input_versions']['new']['snapshot_position'] == 1
+        exported = client.post('/api/compare/export', json=options)
+        assert exported.is_success and {json.loads(line)['type'] for line in exported.text.splitlines()} == {'added', 'removed', 'modified'}
+        assert client.post('/api/compare', json=options | {'old_position': 999}).status_code == 400
+        assert client.post('/api/compare', json=options | {'new_revision': 0}).status_code == 400
+        payload(client.post(f"/api/datasets/{initial['id']}/history/undo", json={'revision': updated['revision']}))
+        assert client.get(f"/api/datasets/{initial['id']}/history/0/schema", params={'revision': updated['revision']}).status_code == 409
+        for path in ('/api/compare', '/api/compare/export'):
+            assert client.post(path, json=options).status_code == 409
+
+
+def test_compare_two_historical_snapshots_without_changing_current(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    initial = workspace.add('orders', pl.DataFrame({'order_id': ['001'], 'status': ['pending']}))
+    middle = workspace.commit(initial['id'], initial['revision'],
+        pl.DataFrame({'order_id': ['001'], 'status': ['paid']}), {'op': 'edit'})
+    current = workspace.commit(initial['id'], middle['revision'],
+        pl.DataFrame({'order_id': ['001'], 'status': ['shipped']}), {'op': 'edit'})
+    options = {'old_id': initial['id'], 'new_id': initial['id'], 'old_revision': current['revision'],
+               'new_revision': current['revision'], 'old_position': 0, 'new_position': 1, 'keys': ['order_id']}
+    with TestClient(create_app(root)) as client:
+        result = payload(client.post('/api/compare', json=options))
+        assert result['modified'] == 1
+        assert result['changes'][0]['fields'][0]['old'] == 'pending'
+        assert result['changes'][0]['fields'][0]['new'] == 'paid'
+        assert result['input_versions']['old']['snapshot_position'] == 0
+        assert result['input_versions']['new']['snapshot_position'] == 1
+        exported = client.post('/api/compare/export', json=options)
+        assert exported.is_success and json.loads(exported.text)['fields'][0]['new'] == 'paid'
+        assert next(item for item in payload(client.get("/api/datasets")) if item["id"] == initial["id"])["revision"] == current["revision"]
+        assert client.post('/api/compare', json=options | {'new_position': 999}).status_code == 400
+        assert client.post('/api/compare', json=options | {'new_position': True}).status_code == 400
+        assert client.post('/api/compare', json=options | {'new_position': None}).status_code == 400
+        assert client.post('/api/compare', json={key: value for key, value in options.items() if key != 'old_position'}).status_code == 400
+        payload(client.post(f"/api/datasets/{initial['id']}/history/undo", json={'revision': current['revision']}))
+        assert client.post('/api/compare/export', json=options).status_code == 409
+
+
+def test_inspect_comparison_key_issue_in_historical_snapshot(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    fields = {'order_id': ['001', '001'], 'note': ['x' * 3000, 'second']}
+    fields.update({f'extra_{index}': [index, index + 1] for index in range(30)})
+    original = workspace.add('orders', pl.DataFrame(fields))
+    updated_fields = dict(fields, order_id=['001', '002'])
+    current = workspace.commit(original['id'], 0, pl.DataFrame(updated_fields), {'op': 'edit'})
+    options = {'old_id': original['id'], 'new_id': original['id'], 'old_revision': current['revision'],
+               'new_revision': current['revision'], 'old_position': 0, 'keys': ['order_id']}
+    with TestClient(create_app(root)) as client:
+        issue = client.post('/api/compare', json=options)
+        assert issue.status_code == 400
+        assert issue.json()['comparison_key'] == {'kind': 'duplicate_key', 'column': 'order_id', 'side': 'old', 'row': 1, 'first_row': 0}
+        endpoint = f"/api/datasets/{original['id']}/history/0/row"
+        first = payload(client.get(endpoint, params={'revision': current['revision'], 'row': 0}))
+        assert first['fields'][0]['value'] == '001'
+        assert first['fields'][1]['clipping'] == 'shortened'
+        assert len(first['fields']) == 24 and first['next_field_offset'] == 24 and first['field_total'] == 32
+        second = payload(client.get(endpoint, params={'revision': current['revision'], 'row': 1, 'field_offset': 24}))
+        assert len(second['fields']) == 8 and second['next_field_offset'] is None
+        assert client.get(endpoint, params={'revision': current['revision'], 'row': 2}).status_code == 400
+        assert payload(client.get('/api/datasets'))[-1]['revision'] == current['revision']
+        payload(client.post(f"/api/datasets/{original['id']}/history/undo", json={'revision': current['revision']}))
+        assert client.get(endpoint, params={'revision': current['revision'], 'row': 0}).status_code == 409
+
+
+def test_comparison_source_rows_refer_to_unfiltered_inputs():
+    old = pl.DataFrame({'id': ['skip', 'B', 'C'], 'scope': ['no', 'yes', 'yes'], 'value': [0, 1, 2]})
+    new = pl.DataFrame({'id': ['skip', 'B', 'D'], 'scope': ['no', 'yes', 'yes'], 'value': [0, 3, 4]})
+    filters = [{'column': 'scope', 'op': 'eq', 'value': 'yes'}]
+    result = compare_frames(old, new, ['id'], filters=filters)
+    by_key = {item['key']['id']: (item['old_row'], item['new_row']) for item in result['changes']}
+    assert by_key == {'B': (1, 1), 'C': (2, None), 'D': (None, 2)}
+    assert list(iter_diff_changes(old, new, ['id'], filters=filters)) == result['changes']
+    unfiltered = compare_frames(old, new, ['id'])
+    assert {item['key']['id']: (item['old_row'], item['new_row']) for item in unfiltered['changes']} == by_key
+
+
+def test_quality_original_file_hash_verification_is_read_only(tmp_path, monkeypatch):
+    root = tmp_path / 'workspace'
+    source = b'order_id,status\n001,paid\n'
+    expected = sha256(source).hexdigest()
+    with TestClient(create_app(root)) as client:
+        before = payload(client.get('/api/datasets'))
+        matched = payload(client.post('/api/quality/verify-source', params={'expected_sha256': expected.upper()},
+                                      files={'file': ('orders.csv', source)}))
+        assert matched == {'matched': True, 'sha256': expected, 'bytes': len(source)}
+        different = payload(client.post('/api/quality/verify-source', params={'expected_sha256': 'f' * 64},
+                                        files={'file': ('orders.csv', source)}))
+        assert different['matched'] is False and different['sha256'] == expected
+        assert client.post('/api/quality/verify-source', params={'expected_sha256': 'not-a-hash'},
+                           files={'file': ('orders.csv', source)}).status_code == 400
+        monkeypatch.setattr(api_module, 'MAX_UPLOAD', 4)
+        assert client.post('/api/quality/verify-source', params={'expected_sha256': expected},
+                           files={'file': ('orders.csv', source)}).status_code == 400
+        assert payload(client.get('/api/datasets')) == before
+
+
+def test_quality_issue_source_locations_require_matching_original_and_snapshot(tmp_path):
+    from pathlib import Path
+    fixtures = Path(__file__).resolve().parents[1] / 'examples'
+    source = fixtures / 'import_edge_cases.csv'
+    template = json.loads((fixtures / 'import_edge_cases.pipeline.json').read_text())
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        staged = payload(client.post('/api/uploads', files={'file': (source.name, source.read_bytes())}))
+        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=template['input_options']))
+        route = f"/api/datasets/{dataset['id']}"
+        settings = {'revision': dataset['revision'], 'rules': template['rules']}
+        report = payload(client.post(route + '/quality', json=settings))
+        issue = next(item for item in report['issues'] if item['type'] == 'required' and item['column'] == 'event_date')
+        request = settings | {'issue_id': issue['id'], 'scan_issue': issue, 'offset': 0, 'limit': 100}
+        endpoint = route + '/quality/issues/source'
+        locations = payload(client.post(endpoint, data={'options_json': json.dumps(request)}, files={'file': (source.name, source.read_bytes())}))
+        assert locations['locations'] == [{'row_number': 3, 'line_start': 4, 'line_end': 4}]
+        assert locations['source_sha256'] == sha256(source.read_bytes()).hexdigest()
+        changed = source.read_bytes().replace(b'not-a-date', b'2026-11-03')
+        assert client.post(endpoint, data={'options_json': json.dumps(request)}, files={'file': (source.name, changed)}).status_code == 400
+        assert client.post(endpoint, data={'options_json': json.dumps(request | {'scan_issue': issue | {'count': 99}})}, files={'file': (source.name, source.read_bytes())}).status_code == 409
+        edit = {'op': 'edit', 'row': 0, 'column': 'description', 'value': 'changed'}
+        preview = payload(client.post(route + '/clean', json={'revision': dataset['revision'], 'step': edit}))
+        payload(client.post(route + '/clean', json={'revision': dataset['revision'], 'step': edit, 'preview': False,
+                                                  'input_versions': preview['input_versions'], 'preview_token': preview['preview_token']}))
+        assert client.post(endpoint, data={'options_json': json.dumps(request)}, files={'file': (source.name, source.read_bytes())}).status_code == 409
+
+
+def test_quality_issue_source_locations_for_excel_sheet(tmp_path):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'Orders'
+    sheet.append(['order_id', 'status'])
+    sheet.append(['001', ' pending '])
+    sheet.append(['002', 'paid'])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    content = buffer.getvalue()
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        staged = payload(client.post('/api/uploads', files={'file': ('orders.xlsx', content)}))
+        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json={'selection': 'Orders'}))
+        route = f"/api/datasets/{dataset['id']}"
+        settings = {'revision': dataset['revision'], 'rules': []}
+        report = payload(client.post(route + '/quality', json=settings))
+        issue = next(item for item in report['issues'] if item['type'] == 'whitespace' and item['column'] == 'status')
+        options = settings | {'issue_id': issue['id'], 'scan_issue': issue}
+        result = payload(client.post(route + '/quality/issues/source', data={'options_json': json.dumps(options)},
+                                     files={'file': ('orders.xlsx', content)}))
+        assert result['locations'] == [{'row_number': 1, 'worksheet': 'Orders', 'worksheet_row': 2}]
+
+
+def test_cli_verifies_a_workbench_quality_evidence_page(tmp_path):
+    source = tmp_path / 'orders.csv'
+    source.write_text('order_id,status\n' + ''.join(f'{index},  pending  \n' for index in range(120)))
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        staged = payload(client.post('/api/uploads', files={'file': (source.name, source.read_bytes())}))
+        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json={}))
+        route = f"/api/datasets/{dataset['id']}"
+        settings = {'revision': dataset['revision'], 'rules': []}
+        scanned = payload(client.post(route + '/quality', json=settings))
+        issue = next(item for item in scanned['issues'] if item['type'] == 'whitespace' and item['column'] == 'status')
+        options = settings | {'issue_id': issue['id'], 'scan_issue': issue, 'offset': 100, 'limit': 100}
+        page = payload(client.post(route + '/quality/issues', json=options))
+        source_page = payload(client.post(route + '/quality/issues/source', data={'options_json': json.dumps(options)},
+                                          files={'file': (source.name, source.read_bytes())}))
+    portable_issue = {key: value for key, value in issue.items() if key != 'evidence_token'}
+    portable_issues = [{key: value for key, value in item.items() if key != 'evidence_token'} for item in scanned['issues']]
+    report = {key: scanned[key] for key in ('status', 'score', 'dimensions', 'checks')}
+    report['issues'] = portable_issues
+    evidence = {'scope': 'current_page', 'offset': page['offset'], 'total': page['total'], 'columns': page['columns'],
+                'rows': page['rows'], 'source_sha256': source_page['source_sha256'],
+                'source_locations': source_page['locations'], 'unlocated_row_numbers': []}
+    document = {'schema_version': 1, 'source': scanned['source'], 'rules': [], 'weights': {},
+                'report': report, 'issue': portable_issue, 'evidence': evidence}
+    page_file = tmp_path / 'evidence.json'
+    page_file.write_text(json.dumps(document))
+    runner = CliRunner()
+    run = lambda: runner.invoke(app, ['validate', str(source), '--rules', str(page_file), '--verify-evidence'])
+    verified = run()
+    assert verified.exit_code == 0, verified.output
+    output = json.loads(verified.stdout)
+    assert output['reproduction']['evidence_matched'] is True
+    assert output['evidence']['offset'] == 100 and output['evidence']['rows'][0][0] == 101
+    assert output['evidence']['source_locations'][0]['line_start'] == 102
+    document['evidence']['rows'][0][1] = 999
+    page_file.write_text(json.dumps(document))
+    rejected = run()
+    assert rejected.exit_code == 2 and 'evidence differs' in rejected.stderr
+
+
+def test_comparison_receipt_survives_restart_and_guards_reuse(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    old = workspace.add('old.csv', pl.DataFrame({'id': ['001'], 'status': ['pending']}))
+    new = workspace.add('new.csv', pl.DataFrame({'id': ['001'], 'status': ['paid']}))
+    options = {'old_id': old['id'], 'new_id': new['id'], 'old_revision': 0, 'new_revision': 0,
+               'keys': ['id'], 'operation_id': 'a' * 32}
+    with TestClient(create_app(root)) as client:
+        result = payload(client.post('/api/compare', json=options))
+        assert result['modified'] == 1
+        tasks = payload(client.get('/api/jobs'))
+        task = next(item for item in tasks if item['id'] == options['operation_id'])
+        assert task['kind'] == 'comparison' and task['state'] == 'succeeded' and task['has_comparison_receipt']
+        assert [item['side'] for item in task['input_versions']] == ['old', 'new']
+        assert [item['snapshot_position'] for item in task['input_versions']] == [0, 0]
+        details = payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_receipt']
+        assert details['modified'] == 1 and details['inputs']['keys'] == ['id'] and 'changes' not in details
+        assert client.post('/api/compare', json=options).status_code == 409
+        assert next(item for item in payload(client.get('/api/datasets')) if item['id'] == old['id'])['revision'] == 0
+    with TestClient(create_app(root)) as client:
+        assert payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_receipt'] == details
+
+
+def test_interrupted_comparison_receipt_reports_read_only_recovery(tmp_path):
+    workspace = Workspace(tmp_path / 'workspace')
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': [1]}))
+    workspace.save_pipeline_task({'id': 'b' * 32, 'dataset': dataset['id'], 'revision': 0,
+        'state': 'running', 'progress': 1, 'phase': 'comparing', 'created_at': 1,
+        'finished_at': None, 'error': None, 'result': None, 'input_versions': [], 'kind': 'comparison'})
+    with TestClient(create_app(workspace.root)) as client:
+        task = payload(client.get('/api/jobs/' + 'b' * 32))
+        assert task['state'] == 'failed' and task['phase'] == 'interrupted'
+        assert 'input data was not changed' in task['error']
+
+
+def test_comparison_receipt_tracks_cancellation(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import sleep
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    old = workspace.add('old.csv', pl.DataFrame({'id': [1]}))
+    new = workspace.add('new.csv', pl.DataFrame({'id': [1]}))
+    started = Event()
+    def paused_diff(*args, check_cancel=None, **kwargs):
+        started.set()
+        while True:
+            check_cancel()
+            sleep(0.01)
+    monkeypatch.setattr(api_module, 'diff', paused_diff)
+    options = {'old_id': old['id'], 'new_id': new['id'], 'old_revision': 0, 'new_revision': 0,
+               'keys': ['id'], 'operation_id': 'c' * 32}
+    with TestClient(create_app(root)) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(client.post, '/api/compare', json=options)
+        assert started.wait(5)
+        assert client.delete('/api/jobs/' + options['operation_id']).is_success
+        assert future.result(timeout=10).status_code == 499
+        task = payload(client.get('/api/jobs/' + options['operation_id']))
+        assert task['state'] == 'cancelled'
+        assert next(item for item in payload(client.get('/api/datasets')) if item['id'] == old['id'])['revision'] == 0
+
+
+def test_failed_comparison_is_recorded_without_row_data(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    old = workspace.add('old.csv', pl.DataFrame({'id': ['001', '001'], 'secret': ['a', 'b']}))
+    new = workspace.add('new.csv', pl.DataFrame({'id': ['001'], 'secret': ['c']}))
+    options = {'old_id': old['id'], 'new_id': new['id'], 'old_revision': 0, 'new_revision': 0,
+               'keys': ['id'], 'operation_id': 'd' * 32}
+    with TestClient(create_app(root)) as client:
+        response = client.post('/api/compare', json=options)
+        assert response.status_code == 400 and response.json()['comparison_key']['kind'] == 'duplicate_key'
+        task = payload(client.get('/api/jobs/' + options['operation_id']))
+        assert task['state'] == 'failed' and task['result'] is None
+        assert 'duplicate key' in task['error'] and 'secret' not in json.dumps(task)
+
+
+def test_comparison_receipt_distinguishes_same_dataset_snapshots(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    first = workspace.add('orders.csv', pl.DataFrame({'id': [1], 'value': ['old']}))
+    current = workspace.commit(first['id'], 0, pl.DataFrame({'id': [1], 'value': ['new']}), {'op': 'edit'})
+    options = {'old_id': first['id'], 'new_id': first['id'], 'old_revision': current['revision'],
+               'new_revision': current['revision'], 'old_position': 0, 'keys': ['id'], 'operation_id': 'e' * 32}
+    with TestClient(create_app(root)) as client:
+        payload(client.post('/api/compare', json=options))
+        task = next(item for item in payload(client.get('/api/jobs')) if item['id'] == options['operation_id'])
+        assert [item['snapshot_position'] for item in task['input_versions']] == [0, 1]
+        assert [item['side'] for item in task['input_versions']] == ['old', 'new']
+
+
+def test_comparison_export_receipt_tracks_exact_prepared_file(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    old = workspace.add('old.csv', pl.DataFrame({'id': ['001', '002'], 'value': [1, 2]}))
+    new = workspace.add('new.csv', pl.DataFrame({'id': ['001', '003'], 'value': [3, 4]}))
+    options = {'old_id': old['id'], 'new_id': new['id'], 'keys': ['id'],
+               'operation_id': '9' * 32, 'delivery': 'download'}
+    with TestClient(create_app(root)) as client:
+        prepared = payload(client.post('/api/compare/export', json=options))
+        exported = client.get('/api/report-downloads/' + prepared['download_token'])
+        assert exported.is_success and prepared['rows'] == 3
+        assert prepared['sha256'] == sha256(exported.content).hexdigest()
+        task = next(item for item in payload(client.get('/api/jobs')) if item['id'] == options['operation_id'])
+        assert task['kind'] == 'comparison_export' and task['state'] == 'succeeded'
+        assert task['comparison_export_file']['sha256'] == prepared['sha256']
+        assert task['comparison_export_file']['can_reproduce'] is False
+        assert [item['snapshot_position'] for item in task['input_versions']] == [0, 0]
+        receipt = payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_export_receipt']
+        assert receipt['sha256'] == prepared['sha256'] and receipt['bytes'] == len(exported.content)
+        assert receipt['inputs']['old_revision'] == receipt['inputs']['new_revision'] == 0
+        assert client.post('/api/compare/export', json=options).status_code == 409
+    with TestClient(create_app(root)) as client:
+        assert payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_export_receipt'] == receipt
+        assert client.get('/api/report-downloads/' + prepared['download_token']).status_code == 404
+
+
+def test_interrupted_comparison_export_reports_retry(tmp_path):
+    workspace = Workspace(tmp_path / 'workspace')
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': [1]}))
+    workspace.save_pipeline_task({'id': '8' * 32, 'dataset': dataset['id'], 'revision': 0,
+        'state': 'running', 'progress': 1, 'phase': 'exporting comparison', 'created_at': 1,
+        'finished_at': None, 'error': None, 'result': None, 'input_versions': [], 'kind': 'comparison_export'})
+    with TestClient(create_app(workspace.root)) as client:
+        task = payload(client.get('/api/jobs/' + '8' * 32))
+        assert task['state'] == 'failed' and task['phase'] == 'interrupted'
+        assert 'Export it again' in task['error']
+
+
+def test_summarize_comparison_export_counts_and_rejects_bad_rows(tmp_path):
+    runner = CliRunner()
+    source = tmp_path / 'changes.jsonl'
+    source.write_text('{"type":"added"}\n{"type":"removed"}\n{"type":"modified"}', encoding='utf-8')
+    result = runner.invoke(app, ['summarize-comparison-export', str(source)])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {'schema_version': 1, 'rows': 3, 'counts': {'added': 1, 'removed': 1, 'modified': 1}}
+    source.write_text('{"type":"added"}\n{"type":[]}\n', encoding='utf-8')
+    result = runner.invoke(app, ['summarize-comparison-export', str(source)])
+    assert result.exit_code != 0 and 'line 2' in result.stderr
+    source.write_bytes(b'{"type":"added"}\n\xff\n')
+    result = runner.invoke(app, ['summarize-comparison-export', str(source)])
+    assert result.exit_code != 0 and 'line 2' in result.stderr
+
+
+def test_summarize_comparison_export_in_workbench(tmp_path):
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        endpoint = '/api/comparison-exports/summarize'
+        content = b'{"type":"added"}\n{"type":"removed"}\n{"type":"modified"}\n'
+        result = payload(client.post(endpoint, files={'file': ('changes.jsonl', content)}))
+        assert result['rows'] == 3
+        assert result['counts'] == {'added': 1, 'removed': 1, 'modified': 1}
+        invalid = client.post(endpoint, files={'file': ('changes.jsonl', content + b'{}\n')})
+        assert invalid.status_code == 400 and 'line 4' in invalid.text
+
+
+def test_verify_comparison_export_receipt_via_api_and_cli(tmp_path, monkeypatch):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    old = workspace.add('old.csv', pl.DataFrame({'id': [1], 'value': ['old']}))
+    new = workspace.add('new.csv', pl.DataFrame({'id': [1], 'value': ['new']}))
+    options = {'old_id': old['id'], 'new_id': new['id'], 'old_revision': 0, 'new_revision': 0,
+               'keys': ['id'], 'operation_id': '7' * 32, 'delivery': 'download'}
+    with TestClient(create_app(root)) as client:
+        before = payload(client.get('/api/datasets'))
+        prepared = payload(client.post('/api/compare/export', json=options))
+        content = client.get('/api/report-downloads/' + prepared['download_token']).content
+        receipt = payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_export_receipt']
+        endpoint = '/api/comparison-exports/verify'
+        def verify(data, receipt_data=receipt):
+            return client.post(endpoint, data={'receipt_json': json.dumps(receipt_data)}, files={'file': ('diff.jsonl', data)})
+        matched = payload(verify(content))
+        assert matched['matched'] and matched['actual']['rows'] == 1 and matched['actual']['sha256'] == receipt['sha256']
+        legacy = {key: value for key, value in receipt.items() if key != 'receipt_type'}
+        assert payload(verify(content, legacy))['matched'] is True
+        assert payload(verify(content + b'{}\n'))['matched'] is False
+        assert payload(verify(content, receipt | {'rows': 2}))['matched'] is False
+        assert verify(content, receipt | {'sha256': 'bad'}).status_code == 400
+        assert payload(client.get('/api/datasets')) == before
+        path = tmp_path / 'diff.jsonl'; path.write_bytes(content)
+        receipt_path = tmp_path / 'receipt.json'; receipt_path.write_text(json.dumps(receipt))
+        runner = CliRunner()
+        result = runner.invoke(app, ['verify-comparison-export', str(path), '--receipt', str(receipt_path)])
+        assert result.exit_code == 0 and json.loads(result.stdout)['matched']
+        path.write_bytes(content + b'{}\n')
+        result = runner.invoke(app, ['verify-comparison-export', str(path), '--receipt', str(receipt_path)])
+        assert result.exit_code == 3 and not json.loads(result.stdout)['matched']
+        monkeypatch.setattr(api_module, 'MAX_REPORT_BYTES', 1)
+        assert verify(content).status_code == 400
+
+
+def test_comparison_export_verification_honors_cancellation():
+    from datakit.comparison_receipt import verify_comparison_export
+    content = b'x' * (2 * 1024 * 1024)
+    receipt = {'schema_version': 1, 'filename': 'diff.jsonl', 'sha256': sha256(content).hexdigest(),
+               'bytes': len(content), 'rows': 1, 'inputs': {}, 'input_versions': [{}, {}]}
+    stream = BytesIO(content)
+    calls = 0
+    def cancel_after_first_chunk():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise InterruptedError('cancelled')
+    with pytest.raises(InterruptedError):
+        verify_comparison_export(stream, receipt, check_cancel=cancel_after_first_chunk)
+    assert stream.tell() == 1024 * 1024
+
+
+def test_reproduce_comparison_export_from_original_files(tmp_path):
+    old_path = tmp_path / 'old.csv'; old_path.write_text('id,amount,status\n001,10.00,pending\n002,5.00,paid\n')
+    new_path = tmp_path / 'new.csv'; new_path.write_text('id,amount,status\n001,10.01,paid\n003,7.50,paid\n')
+    types = {'id': 'text', 'amount': 'decimal'}
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        datasets = []
+        for path in (old_path, new_path):
+            staged = payload(client.post('/api/uploads', files={'file': (path.name, path.read_bytes())}))
+            datasets.append(payload(client.post(f"/api/uploads/{staged['token']}/commit", json={'column_types': types})))
+        options = {'old_id': datasets[0]['id'], 'new_id': datasets[1]['id'], 'old_revision': 0, 'new_revision': 0,
+                   'keys': ['id'], 'numeric_tolerance': '0.01', 'filters': [{'column': 'amount', 'op': 'gte', 'value': '7.00'}],
+                   'operation_id': '6' * 32, 'delivery': 'download'}
+        prepared = payload(client.post('/api/compare/export', json=options))
+        exported = client.get('/api/report-downloads/' + prepared['download_token']).content
+        receipt = payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_export_receipt']
+        assert [item['import_source']['sha256'] for item in receipt['input_versions']] == [sha256(old_path.read_bytes()).hexdigest(), sha256(new_path.read_bytes()).hexdigest()]
+        assert receipt['sha256'] == sha256(exported).hexdigest()
+        task = next(item for item in payload(client.get('/api/jobs')) if item['id'] == options['operation_id'])
+        assert task['comparison_export_file']['can_reproduce'] is True
+    receipt_path = tmp_path / 'receipt.json'; receipt_path.write_text(json.dumps(receipt))
+    runner = CliRunner()
+    args = ['reproduce-comparison-export', str(old_path), str(new_path), '--receipt', str(receipt_path)]
+    replayed = runner.invoke(app, args)
+    assert replayed.exit_code == 0, replayed.output
+    reproduced = json.loads(replayed.stdout)
+    assert reproduced['matched'] is True and reproduced['receipt_engine_version'] == reproduced['current_engine_version']
+    old_bytes = old_path.read_bytes(); old_path.write_bytes(old_bytes + b'004,1.00,paid\n')
+    altered = runner.invoke(app, args)
+    assert altered.exit_code == 2 and 'source file SHA-256' in altered.stderr
+    old_path.write_bytes(old_bytes)
+    receipt['sha256'] = '0' * 64; receipt_path.write_text(json.dumps(receipt))
+    changed = runner.invoke(app, args)
+    assert changed.exit_code == 3 and json.loads(changed.stdout)['matched'] is False
+    receipt['input_versions'][1]['snapshot_position'] = 1; receipt_path.write_text(json.dumps(receipt))
+    derived = runner.invoke(app, args)
+    assert derived.exit_code == 2 and 'two original import snapshots' in derived.stderr
+    receipt['input_versions'][1]['snapshot_position'] = 0
+    receipt['input_versions'][1].pop('import_source'); receipt_path.write_text(json.dumps(receipt))
+    legacy = runner.invoke(app, args)
+    assert legacy.exit_code == 2 and 'two original import snapshots' in legacy.stderr
+
+
+def test_comparison_filters_decimal_scales_without_losing_precision():
+    old = pl.DataFrame({
+        'id': ['A', 'B', 'C'],
+        'amount': pl.Series([Decimal('9007199254740993'), Decimal('9007199254740994'), None], dtype=pl.Decimal(38, 0)),
+    })
+    new = pl.DataFrame({
+        'id': ['A', 'B', 'C'],
+        'amount': pl.Series([Decimal('9007199254740993.01'), Decimal('9007199254740994.00'), None], dtype=pl.Decimal(38, 2)),
+    })
+    filters = [{'column': 'amount', 'op': 'gte', 'value': '9007199254740993.005'}]
+    result = compare_frames(old, new, ['id'], filters=filters)
+    assert result['scope']['old']['matched_rows'] == 1 and result['scope']['new']['matched_rows'] == 2
+    assert (result['added'], result['removed'], result['modified']) == (1, 0, 0)
+    assert result['changes'][0]['key'] == {'id': 'A'} and result['changes'][0]['new_row'] == 0
+    assert list(iter_diff_changes(old, new, ['id'], filters=filters)) == result['changes']
+    nulls = compare_frames(old, new, ['id'], filters=[{'column': 'amount', 'op': 'null'}])
+    assert nulls['scope']['old']['matched_rows'] == nulls['scope']['new']['matched_rows'] == 1
+    incompatible = new.with_columns(pl.col('amount').cast(pl.Float64))
+    with pytest.raises(ValueError, match='compatible types'):
+        compare_frames(old, incompatible, ['id'], filters=filters)
+
+
+def test_comparison_decimal_keys_match_exactly_across_scales():
+    old = pl.DataFrame({
+        'amount': pl.Series([Decimal('9007199254740993'), Decimal('9007199254740994')], dtype=pl.Decimal(38, 0)),
+        'status': ['pending', 'old'],
+    })
+    new = pl.DataFrame({
+        'amount': pl.Series([Decimal('9007199254740993.00'), Decimal('9007199254740994.01')], dtype=pl.Decimal(38, 2)),
+        'status': ['paid', 'new'],
+    })
+    result = compare_frames(old, new, ['amount'], tolerance='1')
+    assert (result['added'], result['removed'], result['modified']) == (1, 1, 1)
+    modified = next(change for change in result['changes'] if change['type'] == 'modified')
+    assert modified['old_row'] == modified['new_row'] == 0 and modified['fields'][0]['column'] == 'status'
+    assert list(iter_diff_changes(old, new, ['amount'], tolerance='1')) == result['changes']
+    assert result['schema']['changed'][0]['column'] == 'amount'
+    incompatible = new.with_columns(pl.col('amount').cast(pl.Float64))
+    with pytest.raises(ValueError, match='different types'):
+        compare_frames(old, incompatible, ['amount'])
+    duplicate = pl.DataFrame({'amount': pl.Series([Decimal('1.00'), Decimal('1.00')], dtype=pl.Decimal(38, 2)), 'status': ['a', 'b']})
+    with pytest.raises(ValueError, match='duplicate key'):
+        compare_frames(duplicate, duplicate, ['amount'])

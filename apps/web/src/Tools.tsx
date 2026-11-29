@@ -41,7 +41,7 @@ export function pipelinePhase(phase: string, t: Msg) {
     'complete; recovered after restart': '已完成，重启后找回回执',
     'complete; task status could not be saved': '已完成，任务状态未能写入磁盘',
     interrupted: '已中断', cancelled: '已取消', failed: '失败', 'scheduling failed': '未能排入队列',
-    'merging inputs': '正在合并输入', 'writing conversion files': '正在写入转换文件',
+    'merging inputs': '正在合并输入', 'writing conversion files': '正在写入转换文件', 'comparing': '正在对比数据', 'exporting comparison': '正在导出对比明细',
     'packing conversion files': '正在打包转换文件', 'saving conversion receipt': '正在保存转换回执',
     'conversion files prepared': '转换文件已备好',
   }
@@ -50,7 +50,7 @@ export function pipelinePhase(phase: string, t: Msg) {
   return t(phase, labels[phase] || phase)
 }
 type QualityIssue = { id: number; column: string | null; type: string; count: number; message: string; severity: string; evidence_token?: string; rule_index?: number }
-type QualitySource = { dataset: {id: string; name: string; revision: number; rows: number}; import_source: {name: string; sha256: string} | null; is_import_snapshot: boolean }
+type QualitySource = { dataset: {id: string; name: string; revision: number; rows: number}; import_source: ({name: string; sha256: string} & Record<string, unknown>) | null; is_import_snapshot: boolean }
 type QualityResult = { status?: 'scored' | 'no_data' | 'no_checks' | 'unscored'; score: number | null; dimensions: Record<string, number | null> | Row[]; checks?: Record<string, {failures: number; samples: number; passed: number}>; issues: QualityIssue[]; fields: unknown; source?: QualitySource; rule_set?: SavedRuleSet | null; engine_version?: string }
 type QualityEvidence = { columns: string[]; rows: unknown[][]; offset: number; limit: number; total: number }
 type ImportOptions = { selection?: string; encoding?: string; delimiter?: string; infer_types?: boolean; text_columns?: string[]; json_text_columns?: string[]; column_types?: Record<string, string>; allow_invalid?: boolean }
@@ -479,7 +479,7 @@ function toolPath(dataset: ToolDataset, path: string) {
 }
 
 function appliedSteps(steps: Step[], position: number): Step[] {
-  return steps.flatMap(({ position: stepPosition, task_id: _task, result_revision: _revision, snapshot_available: _available, ...step }) => {
+  return steps.flatMap(({ position: stepPosition, task_id: _task, result_revision: _revision, snapshot_available: _available, snapshot_state: _state, ...step }) => {
     if (typeof stepPosition !== 'number' || stepPosition < 1 || stepPosition > position) return []
     return step.op === 'pipeline' && Array.isArray(step.steps) ? step.steps as Step[] : [step]
   })
@@ -747,8 +747,17 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
   const [issueOffset, setIssueOffset] = useState(0)
   const [evidence, setEvidence] = useState<QualityEvidence>()
   const [scannedSignature, setScannedSignature] = useState('')
+  const [reportReference, setReportReference] = useState<{report: Record<string, unknown>; source: unknown; issue: unknown; evidence: unknown; settings: string}>()
   const rulesFile = useRef<HTMLInputElement>(null)
+  const sourceFile = useRef<HTMLInputElement>(null)
+  const [sourceVerification, setSourceVerification] = useState<{expected: string; matched: boolean; sha256: string; bytes: number}>()
+  const [verifiedSource, setVerifiedSource] = useState<{file: File; expected: string}>()
+  const [sourceLocations, setSourceLocations] = useState<{signature: string; issueId: string; offset: number; source_sha256: string; locations: {row_number: number; line_start?: number; line_end?: number; worksheet?: string; worksheet_row?: number}[]}>()
   const action = useAction()
+  const sourceAction = useAction()
+  const locationAction = useAction()
+  const verifyEvidenceAction = useAction()
+  const [evidenceVerification, setEvidenceVerification] = useState<{signature: string; matched: boolean}>()
   const reportExport = useReportExport(action, t, onNotice)
   const draft = JSON.stringify([rules, weights])
   const savedVersion = selectedRuleSet && ruleVersions?.settings === draft ? {id: selectedRuleSet, version: ruleVersions.loaded} : undefined
@@ -847,6 +856,11 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
         Array.isArray(loadedWeights) || Object.values(loadedWeights).some(weight => typeof weight !== 'number' || !Number.isFinite(weight))) {
         throw new Error(t('Choose a JSON rule list, template, or DataKit quality report.', '请选择 JSON 规则列表、模板或 DataKit 质量报告。'))
       }
+      const reference = content && typeof content === 'object' && !Array.isArray(content) && content.schema_version === 1 &&
+        content.report && typeof content.report === 'object' && !Array.isArray(content.report) &&
+        ['status', 'score', 'dimensions', 'checks', 'issues'].every(key => Object.hasOwn(content.report, key)) && Array.isArray(content.report.issues)
+        ? {report: content.report as Record<string, unknown>, source: content.source as unknown, issue: content.issue as unknown, evidence: content.evidence as unknown, settings: JSON.stringify([entries, loadedWeights])} : undefined
+      sourceAction.cancel(); locationAction.cancel(); verifyEvidenceAction.cancel(); setEvidenceVerification(undefined); setSourceVerification(undefined); setVerifiedSource(undefined); setSourceLocations(undefined); setReportReference(reference)
       setSelectedRuleSet('')
       setRuleVersions(undefined)
       setRuleSetName('')
@@ -860,6 +874,114 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
 
   const requestedVersion = Number(versionInput)
   const validVersion = ruleVersions && Number.isInteger(requestedVersion) && requestedVersion >= 1 && requestedVersion <= ruleVersions.latest
+  const canonical = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left.localeCompare(right))) : item)
+  const referenceResult = reportReference && result && scannedSignature === qualitySignature && reportReference.settings === draft
+    ? ['status', 'score', 'dimensions', 'checks', 'issues'].every(key => {
+      const actual = key === 'issues' ? result.issues.map(({evidence_token: _token, ...issue}) => issue) : result[key as keyof QualityResult]
+      return canonical(actual) === canonical(reportReference.report[key])
+    }) : undefined
+  const recordedSource = reportReference?.source && typeof reportReference.source === 'object' && !Array.isArray(reportReference.source)
+    ? reportReference.source as Record<string, unknown> : undefined
+  const referenceOrigin = recordedSource?.is_import_snapshot === true && recordedSource.import_source && typeof recordedSource.import_source === 'object' && !Array.isArray(recordedSource.import_source)
+    ? recordedSource.import_source as Record<string, unknown> : undefined
+  const actualOrigin = result?.source?.is_import_snapshot ? result.source.import_source : undefined
+  const originKeys = ['sha256', 'format', 'encoding', 'delimiter', 'infer_types', 'text_columns', 'column_types', 'json_text_columns', 'selection']
+  const originIdentity = (origin: Record<string, unknown>) => Object.fromEntries(originKeys.filter(key => key in origin).map(key => [key, origin[key]]))
+  const validOrigin = (origin: Record<string, unknown> | null | undefined) => !!origin && typeof origin.format === 'string' &&
+    typeof origin.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(origin.sha256)
+  const originsMatch = validOrigin(referenceOrigin) && validOrigin(actualOrigin) &&
+    canonical(originIdentity(referenceOrigin!)) === canonical(originIdentity(actualOrigin!))
+  const expectedSourceHash = validOrigin(referenceOrigin) ? String(referenceOrigin!.sha256).toLowerCase() : ''
+  const expectedSourceHashRef = useRef(expectedSourceHash)
+  expectedSourceHashRef.current = expectedSourceHash
+  async function verifySelectedSource(file: File) {
+    const expected = expectedSourceHash
+    if (!expected) return
+    locationAction.cancel(); verifyEvidenceAction.cancel(); setEvidenceVerification(undefined); setSourceLocations(undefined); setVerifiedSource(undefined); setSourceVerification(undefined)
+    const response = await sourceAction.run(async signal => {
+      if (file.size > 256 * 1024 * 1024) throw new Error(t('Choose a source file up to 256 MiB.', '请选择不超过 256 MiB 的原文件。'))
+      const form = new FormData(); form.append('file', file)
+      const response = await fetch('/api/quality/verify-source?expected_sha256=' + encodeURIComponent(expected), {method: 'POST', body: form, signal})
+      if (!response.ok) throw new Error(await responseError(response))
+      return response.json() as Promise<{matched: boolean; sha256: string; bytes: number}>
+    })
+    if (response && expectedSourceHashRef.current === expected) {
+      setSourceVerification({...response, expected})
+      if (response.matched) setVerifiedSource({file, expected})
+    }
+  }
+  async function locateOriginalRows() {
+    const issue = result?.issues.find(candidate => String(candidate.id) === issueId)
+    if (!issue || !verifiedSource || verifiedSource.expected !== expectedSourceHash || !originsMatch || scannedSignature !== qualitySignature) return
+    const signature = qualitySignature, selectedIssue = issueId, offset = issueOffset
+    setSourceLocations(undefined)
+    const response = await locationAction.run(async signal => {
+      const form = new FormData(); form.append('file', verifiedSource.file)
+      form.append('options_json', JSON.stringify({...scanOptions, scan_issue: issue, issue_id: issue.id, offset, limit: 100}))
+      const response = await fetch('/api/datasets/' + encodeURIComponent(dataset.id) + '/quality/issues/source', {method: 'POST', body: form, signal})
+      if (!response.ok) throw new Error(await responseError(response))
+      return response.json() as Promise<{offset: number; source_sha256: string; locations: {row_number: number; line_start?: number; line_end?: number; worksheet?: string; worksheet_row?: number}[]}>
+    })
+    if (response && qualitySignatureRef.current === signature && issueIdRef.current === selectedIssue && response.offset === offset)
+      setSourceLocations({signature, issueId: selectedIssue, offset, source_sha256: response.source_sha256, locations: response.locations})
+  }
+
+  async function verifyLoadedEvidence() {
+    const saved = reportReference?.evidence, savedIssue = reportReference?.issue
+    if (!result || !verifiedSource || verifiedSource.expected !== expectedSourceHash || !originsMatch || referenceResult !== true ||
+        !saved || typeof saved !== 'object' || Array.isArray(saved) || !savedIssue || typeof savedIssue !== 'object' || Array.isArray(savedIssue)) return
+    const page = saved as Record<string, unknown>, descriptor = savedIssue as Record<string, unknown>
+    const offset = page.offset, id = descriptor.id
+    if (page.scope !== 'current_page' || !Number.isSafeInteger(offset) || (offset as number) < 0 || !Number.isSafeInteger(id) || (id as number) < 0 ||
+        !Array.isArray(page.rows) || page.rows.length > 100 || !Array.isArray(page.columns) || !Array.isArray(page.source_locations) ||
+        !Array.isArray(page.unlocated_row_numbers) || !Number.isSafeInteger(page.total) || (page.total as number) < 0 ||
+        ((page.total as number) > 0 && (offset as number) >= (page.total as number))) {
+      setEvidenceVerification({signature: qualitySignature, matched: false}); return
+    }
+    const issue = result.issues.find(candidate => candidate.id === id)
+    if (!issue) { setEvidenceVerification({signature: qualitySignature, matched: false}); return }
+    const {evidence_token: _token, ...portableIssue} = issue
+    if (canonical(portableIssue) !== canonical(descriptor)) { setEvidenceVerification({signature: qualitySignature, matched: false}); return }
+    const signature = qualitySignature, selectedIssue = issueIdRef.current, expected = expectedSourceHash
+    setEvidenceVerification(undefined)
+    const verified = await verifyEvidenceAction.run(async signal => {
+      const options = {...scanOptions, scan_issue: issue, issue_id: issue.id, offset: offset as number, limit: 100}
+      const evidence = await api<QualityEvidence>(toolPath(dataset, 'quality/issues'), signal, options)
+      const form = new FormData(); form.append('file', verifiedSource.file); form.append('options_json', JSON.stringify(options))
+      const response = await fetch('/api/datasets/' + encodeURIComponent(dataset.id) + '/quality/issues/source', {method: 'POST', body: form, signal})
+      if (!response.ok) throw new Error(await responseError(response))
+      const source = await response.json() as {offset: number; source_sha256: string; locations: {row_number: number; line_start?: number; line_end?: number; worksheet?: string; worksheet_row?: number}[]}
+      const located = new Set(source.locations.map(location => location.row_number))
+      const unlocated = evidence.rows.map(row => row[0]).filter(row => typeof row === 'number' && !located.has(row))
+      const matched = ['offset', 'total', 'columns', 'rows'].every(key => canonical(evidence[key as keyof QualityEvidence]) === canonical(page[key])) &&
+        canonical(source.locations) === canonical(page.source_locations) && canonical(unlocated) === canonical(page.unlocated_row_numbers) &&
+        source.source_sha256 === page.source_sha256 && source.source_sha256 === expected && source.offset === offset
+      return {matched, evidence, source}
+    })
+    if (!verified || qualitySignatureRef.current !== signature || issueIdRef.current !== selectedIssue || expectedSourceHashRef.current !== expected) return
+    setEvidenceVerification({signature, matched: verified.matched})
+    if (verified.matched) {
+      setIssueId(String(issue.id)); setIssueOffset(offset as number); setEvidence(verified.evidence)
+      setSourceLocations({signature, issueId: String(issue.id), offset: offset as number, source_sha256: verified.source.source_sha256, locations: verified.source.locations})
+    }
+  }
+
+  function exportLocatedEvidence() {
+    const issue = result?.issues.find(candidate => String(candidate.id) === issueId)
+    if (!result || !issue || !evidence || !sourceLocations || sourceLocations.signature !== qualitySignature ||
+        sourceLocations.issueId !== issueId || sourceLocations.offset !== issueOffset || scannedSignature !== qualitySignature) return
+    const locatedRows = new Set(sourceLocations.locations.map(location => location.row_number))
+    const {evidence_token: _token, ...portableIssue} = issue
+    saveJSON({
+      schema_version: 1, engine_version: result.engine_version, source: result.source,
+      rule_set: result.rule_set, rules, weights, scan: {status: result.status, score: result.score, dimensions: result.dimensions, checks: result.checks},
+      report: {status: result.status, score: result.score, dimensions: result.dimensions, checks: result.checks, issues: result.issues.map(({evidence_token: _token, ...item}) => item)},
+      issue: portableIssue, evidence: {scope: 'current_page', offset: issueOffset, total: evidence.total, columns: evidence.columns,
+        rows: evidence.rows, source_sha256: sourceLocations.source_sha256, source_locations: sourceLocations.locations,
+        unlocated_row_numbers: evidence.rows.map(row => row[0]).filter(row => typeof row === 'number' && !locatedRows.has(row))},
+    }, `quality-issue-${issue.id}-page-${issueOffset + 1}.json`)
+  }
 
   return <>
     <Section title={t('Validation rules', '检测规则')} actions={<>
@@ -900,6 +1022,16 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
     {result && scannedSignature !== qualitySignature && <p className="tool-caption" role="status">{t('Rules, weights or the dataset changed. Scan again to see the current report and evidence.', '规则、权重或数据集已变化，请重新扫描以查看当前报告和异常行。')}</p>}
     {result && scannedSignature === qualitySignature && <>
       <Section title={t('Quality report', '数据质量报告')} actions={<button onClick={exportQualityReport}><Download size={14} />JSON</button>}>
+        {reportReference && <div className="inline-status" role="status"><div>
+          <p>{referenceResult === undefined ? t('The loaded report cannot be compared after its rules or weights change.', '规则或权重已变化，无法与载入的报告直接核对。') : referenceResult ? t('Recalculated checks match the loaded report.', '重新计算的质量检查与载入的报告一致。') : t('Recalculated checks differ from the loaded report.', '重新计算的质量检查与载入的报告不同。')}</p>
+          <p>{!validOrigin(referenceOrigin) || !validOrigin(actualOrigin) ? t('Import source records are incomplete or a scan is not from an original import snapshot.', '导入来源记录不完整，或扫描使用的不是原始导入快照。') : originsMatch ? t('Recorded source hash and import settings match.', '记录的来源哈希及导入设置一致。') : t('Recorded source hash or import settings differ.', '记录的来源哈希或导入设置不同。')}</p>
+          {expectedSourceHash && <><p>{t('Select the original file to hash it locally and compare it with the report. This does not change the workspace.', '选择原文件，在本机计算哈希并与报告比较；不会更改工作区。')}</p>
+            <input ref={sourceFile} type="file" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void verifySelectedSource(file) }}/><button disabled={sourceAction.busy} onClick={() => sourceFile.current?.click()}>{t('Verify original file', '核验原文件')}</button>
+            <Status action={sourceAction} t={t} cancellable={false}/>{sourceVerification?.expected === expectedSourceHash && <p role="status">{sourceVerification.matched ? t('Selected file SHA-256 matches the report.', '所选文件的 SHA-256 与报告一致。') : t('Selected file SHA-256 differs from the report.', '所选文件的 SHA-256 与报告不同。')} <code>{sourceVerification.sha256}</code> · {sourceVerification.bytes.toLocaleString()} {t('bytes', '字节')}</p>}
+            {verifiedSource && <button onClick={() => {locationAction.cancel(); verifyEvidenceAction.cancel(); setEvidenceVerification(undefined); setVerifiedSource(undefined); setSourceVerification(undefined); setSourceLocations(undefined)}}>{t('Clear selected source', '清除已选原文件')}</button>}
+          </>}
+          {reportReference.evidence !== undefined && <><p>{t('Verify the saved evidence page after matching the scan and selecting the original file.', '扫描结果一致并选择原文件后，可复核保存的证据页。')}</p><button disabled={verifyEvidenceAction.busy || !verifiedSource || !originsMatch || referenceResult !== true} onClick={() => void verifyLoadedEvidence()}>{t('Verify evidence page', '复核证据页')}</button><Status action={verifyEvidenceAction} t={t} cancellable={false}/>{evidenceVerification?.signature === qualitySignature && <p role="status">{evidenceVerification.matched ? t('Evidence page rows and source locations match.', '证据页记录与来源位置核对一致。') : t('Evidence page differs or is invalid.', '证据页不一致或格式无效。')}</p>}</>}
+        </div></div>}
         <p className="tool-caption">{t(`Dataset revision ${dataset.revision}.`, `数据集版本 ${dataset.revision}。`)}
           {result.rule_set && <> {result.rule_set.name} · v{result.rule_set.version}</>}
           {result.source?.is_import_snapshot && result.source.import_source && <> · {result.source.import_source.name}</>}
@@ -914,6 +1046,11 @@ function Quality({ dataset, t, onOpenRow, onNotice }: Context) {
           {result.issues.find(issue => String(issue.id) === issueId) && <p className="tool-caption">{qualityIssueMessage(result.issues.find(issue => String(issue.id) === issueId)!, t)}</p>}
         </div> : <p className="tool-caption">{t('No data issues were detected.', '未发现数据问题。')}</p>}
         {evidence && <>
+          {verifiedSource && originsMatch && <div><p className="tool-caption">{t('Locate these evidence rows in the verified original CSV, TSV or Excel file. The file is checked again and parsed using the recorded settings.', '可在已核验的原始 CSV、TSV 或 Excel 中定位本页异常记录；系统会再次核验文件并按记录的设置解析。')}</p>
+            <button disabled={locationAction.busy} onClick={() => void locateOriginalRows()}>{t('Locate original rows', '定位原文件行')}</button><Status action={locationAction} t={t} cancellable={false}/>
+            {sourceLocations?.signature === qualitySignature && sourceLocations.issueId === issueId && sourceLocations.offset === issueOffset && <><p className="tool-caption">{t(`Verified locations for ${sourceLocations.locations.length} of ${evidence.rows.length} rows on this page.`, `本页 ${evidence.rows.length} 条记录中，已核验 ${sourceLocations.locations.length} 条来源位置。`)}</p><button onClick={exportLocatedEvidence}><Download size={14}/>{t('Download this page with locations', '下载本页及来源位置')}</button></>}
+            {sourceLocations?.signature === qualitySignature && sourceLocations.issueId === issueId && sourceLocations.offset === issueOffset && (sourceLocations.locations.length ? <DataTable t={t} result={{columns: [t('Data row', '数据行'), t('Original location', '原文件位置')], rows: sourceLocations.locations.map(location => [location.row_number, location.worksheet_row !== undefined ? t(`${location.worksheet ?? 'Sheet'} · worksheet row ${location.worksheet_row}`, `${location.worksheet ?? '工作表'} · 工作表第 ${location.worksheet_row} 行`) : location.line_start === location.line_end ? t(`File line ${location.line_start}`, `文件第 ${location.line_start} 行`) : t(`File lines ${location.line_start}–${location.line_end}`, `文件第 ${location.line_start}–${location.line_end} 行`)])}}/> : <p role="status">{t('No source locations could be verified for this page.', '无法可靠定位本页记录的源文件位置。')}</p>)}
+          </div>}
           <div className="tool-pick-head"><small>{t(`Rows ${evidence.total === 0 ? 0 : issueOffset + 1}–${Math.min(issueOffset + evidence.rows.length, evidence.total)} of ${evidence.total}`, `第 ${evidence.total === 0 ? 0 : issueOffset + 1}–${Math.min(issueOffset + evidence.rows.length, evidence.total)} 行，共 ${evidence.total} 行`)}</small>
             <div><button disabled={action.busy || issueOffset === 0} onClick={() => void inspectIssue(Math.max(0, issueOffset - 100))}>{t('Previous', '上一页')}</button><button disabled={action.busy || issueOffset + evidence.rows.length >= evidence.total} onClick={() => void inspectIssue(issueOffset + 100)}>{t('Next', '下一页')}</button></div>
           </div>
@@ -1382,11 +1519,11 @@ type Comparison = {
   numeric_tolerance: string
   changes_offset: number; changes_limit: number; changes_total: number
   schema: { added: string[]; removed: string[]; changed: { column: string; before: string; after: string }[] }
-  changes: { type: string; key: unknown; before?: unknown; after?: unknown; fields?: { column: string; old: unknown; new: unknown }[] }[]
+  changes: { type: string; key: unknown; before?: unknown; after?: unknown; old_row: number | null; new_row: number | null; fields?: { column: string; old: unknown; new: unknown }[] }[]
   changes_truncated: boolean
   statistics: unknown
   scope: {filters: ComparisonFilter[]; old: ComparisonCounts; new: ComparisonCounts}
-  input_versions: Record<'old' | 'new', {name: string; id: string; revision: number}>
+  input_versions: Record<'old' | 'new', {name: string; id: string; revision: number; snapshot_position?: number}>
 }
 type ComparisonFilter = {column: string; op: string; value?: string}
 type ComparisonCounts = {source_rows: number; matched_rows: number}
@@ -1407,6 +1544,13 @@ function comparisonOperators(t: Msg, dtype: string | undefined): Option[] {
 }
 
 function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
+  const [mode, setMode] = useState<'datasets' | 'history'>(datasets.length < 2 ? 'history' : 'datasets')
+  const [history, setHistory] = useState<{revision: number; position: number; steps: {position: number; op: string; snapshot_available: boolean}[]}>()
+  const [historyError, setHistoryError] = useState('')
+  const [historyPosition, setHistoryPosition] = useState('')
+  const [newHistoryPosition, setNewHistoryPosition] = useState('current')
+  const [newHistorySchema, setNewHistorySchema] = useState<{revision: number; position: number; columns: ToolDataset['columns']}>()
+  const [historySchema, setHistorySchema] = useState<{revision: number; position: number; columns: ToolDataset['columns']}>()
   const [oldId, setOldId] = useState(dataset.id)
   const [newId, setNewId] = useState(datasets.find(item => item.id !== dataset.id)?.id || '')
   const commonId = dataset.columns.find(column => /(^id$|_id$|^sku$)/i.test(column.name) && datasets.find(item => item.id !== dataset.id)?.columns.some(next => column.name === next.name))?.name
@@ -1416,45 +1560,164 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
   const [filters, setFilters] = useState<ComparisonFilter[]>([])
   const [result, setResult] = useState<Comparison>()
   const [keyIssue, setKeyIssue] = useState<{signature: string; issue: ComparisonKeyIssue}>()
+  const [loadedSettings, setLoadedSettings] = useState(false)
+  const [loadedSources, setLoadedSources] = useState<Comparison['input_versions'] | null>(null)
+  const summaryFile = useRef<HTMLInputElement>(null)
+  const comparisonFilterDetails = useRef<HTMLDetailsElement>(null)
+  const [historyRow, setHistoryRow] = useState<{signature: string; position: number; row: number; offset: number}>()
+  const [selectedChange, setSelectedChange] = useState<{signature: string; oldRow: number | null; newRow: number | null; column: string | null}>()
+  const [historyRowData, setHistoryRowData] = useState<{field_total: number; field_offset: number; next_field_offset: number | null; fields: {name: string; value: unknown; clipping: string | null}[]}>()
+  const [historyRowError, setHistoryRowError] = useState('')
   const [offset, setOffset] = useState(0)
   const action = useAction()
   const reportExport = useReportExport(action, t, onNotice)
+  useEffect(() => {
+    if (mode !== 'history') return
+    const controller = new AbortController()
+    setHistory(undefined); setHistoryError(''); setHistoryPosition(''); setNewHistoryPosition('current')
+    void api<typeof history>('/datasets/' + encodeURIComponent(dataset.id) + '/history', controller.signal).then(value => {
+      if (!controller.signal.aborted && value) {
+        setHistory(value)
+        const available = value.steps.filter(step => step.snapshot_available && step.position !== value.position)
+        const nearest = available.filter(step => step.position < value.position).at(-1) ?? available[0]
+        setHistoryPosition(nearest ? String(nearest.position) : '')
+      }
+    }).catch(error => { if (!controller.signal.aborted) setHistoryError(localizeError(error instanceof Error ? error.message : String(error))) })
+    return () => controller.abort()
+  }, [mode, dataset.id, dataset.revision])
+  const historyStep = history?.revision === dataset.revision ? history.steps.find(step => String(step.position) === historyPosition && step.snapshot_available) : undefined
+  useEffect(() => {
+    setHistorySchema(undefined)
+    if (mode !== 'history' || !historyStep) return
+    const controller = new AbortController()
+    setHistoryError('')
+    void api<{revision: number; position: number; columns: ToolDataset['columns']}>('/datasets/' + encodeURIComponent(dataset.id) + '/history/' + historyStep.position + '/schema?revision=' + dataset.revision, controller.signal).then(value => {
+      if (!controller.signal.aborted) setHistorySchema(value)
+    }).catch(error => { if (!controller.signal.aborted) setHistoryError(localizeError(error instanceof Error ? error.message : String(error))) })
+    return () => controller.abort()
+  }, [mode, dataset.id, dataset.revision, historyStep?.position])
+  const newHistoryStep = history?.revision === dataset.revision && newHistoryPosition !== 'current' ? history.steps.find(step => String(step.position) === newHistoryPosition && step.snapshot_available) : undefined
+  useEffect(() => {
+    setNewHistorySchema(undefined)
+    if (mode !== 'history' || !newHistoryStep) return
+    const controller = new AbortController()
+    void api<{revision: number; position: number; columns: ToolDataset['columns']}>('/datasets/' + encodeURIComponent(dataset.id) + '/history/' + newHistoryStep.position + '/schema?revision=' + dataset.revision, controller.signal).then(value => {
+      if (!controller.signal.aborted) setNewHistorySchema(value)
+    }).catch(error => { if (!controller.signal.aborted) setHistoryError(localizeError(error instanceof Error ? error.message : String(error))) })
+    return () => controller.abort()
+  }, [mode, dataset.id, dataset.revision, newHistoryStep?.position])
   const choices: Option[] = datasets.map(item => [item.id, item.name])
-  const oldData = datasets.find(item => item.id === oldId)
-  const newData = datasets.find(item => item.id === newId)
+  const savedColumns = historySchema?.revision === dataset.revision && historySchema.position === historyStep?.position ? historySchema.columns : undefined
+  const oldData = mode === 'history' ? (savedColumns ? {...dataset, columns: savedColumns} : undefined) : datasets.find(item => item.id === oldId)
+  const newSavedColumns = newHistorySchema?.revision === dataset.revision && newHistorySchema.position === newHistoryStep?.position ? newHistorySchema.columns : undefined
+  const newData = mode === 'history' ? (newHistoryPosition === 'current' ? dataset : newSavedColumns ? {...dataset, columns: newSavedColumns} : undefined) : datasets.find(item => item.id === newId)
   const columns = useMemo(() => {
     const names = new Set(newData?.columns.map(column => column.name))
     return oldData?.columns.filter(column => names.has(column.name)) || []
   }, [newData?.columns, oldData?.columns])
   const columnNames = useMemo(() => new Set(columns.map(column => column.name)), [columns])
   const used = keys.filter(key => columnNames.has(key))
+  const missingKeys = keys.filter(key => !columnNames.has(key))
   const filterColumns = useMemo(() => {
     const types = new Map(newData?.columns.map(column => [column.name, column.dtype]))
-    return columns.filter(column => types.get(column.name) === column.dtype)
+    return columns.filter(column => {
+      const other = types.get(column.name)
+      return other === column.dtype || (/^Decimal(?:\(|$)/i.test(column.dtype) && !!other && /^Decimal(?:\(|$)/i.test(other))
+    })
   }, [columns, newData?.columns])
   const filterTypes = useMemo(() => new Map(filterColumns.map(column => [column.name, column.dtype])), [filterColumns])
   const filterChoices: Option[] = filterColumns.map(column => [column.name, column.name])
-  const filtersReady = filters.every(filter => filterTypes.has(filter.column) &&
-    comparisonOperators(t, filterTypes.get(filter.column)).some(([op]) => op === filter.op) &&
-    (comparisonValuelessOperators.has(filter.op) || (filter.value !== undefined && filter.value !== '')))
+  const invalidFilters = filters.flatMap((filter, index) => {
+    const reason = !filterTypes.has(filter.column) ? t('The field is missing or has incompatible types in the inputs.', '字段在输入中缺失或两边类型不兼容。')
+      : !comparisonOperators(t, filterTypes.get(filter.column)).some(([op]) => op === filter.op) ? t('The condition is not supported for this field.', '该字段不支持此条件。')
+      : !comparisonValuelessOperators.has(filter.op) && (filter.value === undefined || filter.value === '') ? t('Enter a value.', '请输入条件值。') : ''
+    return reason ? [{index, column: filter.column, reason}] : []
+  })
+  const filtersReady = invalidFilters.length === 0
 
   const comparisonInput = () => ({
-    old_id: oldId, new_id: newId, old_revision: oldData?.revision, new_revision: newData?.revision,
+    old_id: mode === 'history' ? dataset.id : oldId, new_id: mode === 'history' ? dataset.id : newId, old_revision: oldData?.revision, new_revision: newData?.revision,
+    ...(mode === 'history' && historyStep ? {old_position: historyStep.position} : {}),
+    ...(mode === 'history' && newHistoryStep ? {new_position: newHistoryStep.position} : {}),
     keys: used, numeric_tolerance: numericTolerance || '0', ...(changeType ? { change_type: changeType } : {}),
     ...(filters.length ? { filters: filters.map(({column, op, value}) =>
       comparisonValuelessOperators.has(op) ? { column, op } : { column, op, value }) } : {}),
   })
+  const selectedSources = oldData && newData ? {
+    old: {id: oldData.id, revision: oldData.revision, snapshot_position: mode === 'history' ? historyStep?.position : undefined},
+    new: {id: newData.id, revision: newData.revision, snapshot_position: mode === 'history' ? (newHistoryStep?.position ?? history?.position) : undefined},
+  } : undefined
+  const sourcesMatch = loadedSources && selectedSources && (['old', 'new'] as const).every(side =>
+    loadedSources[side].id === selectedSources[side].id && loadedSources[side].revision === selectedSources[side].revision &&
+    loadedSources[side].snapshot_position === selectedSources[side].snapshot_position)
   const comparisonSignature = JSON.stringify(comparisonInput())
   const comparisonSignatureRef = useRef(comparisonSignature)
   comparisonSignatureRef.current = comparisonSignature
   const [comparedSignature, setComparedSignature] = useState('')
 
-  async function compare(pageOffset = 0) {
+  useEffect(() => {
+    setHistoryRowData(undefined); setHistoryRowError('')
+    if (!historyRow || historyRow.signature !== comparisonSignature) return
+    const controller = new AbortController()
+    const query = new URLSearchParams({revision: String(dataset.revision), row: String(historyRow.row), field_offset: String(historyRow.offset)})
+    void api<typeof historyRowData>('/datasets/' + encodeURIComponent(dataset.id) + '/history/' + historyRow.position + '/row?' + query, controller.signal).then(value => {
+      if (!controller.signal.aborted) setHistoryRowData(value)
+    }).catch(error => { if (!controller.signal.aborted) setHistoryRowError(localizeError(error instanceof Error ? error.message : String(error))) })
+    return () => controller.abort()
+  }, [historyRow, comparisonSignature, dataset.id, dataset.revision])
+
+  async function loadComparisonSettings(file: File) {
+    await action.run(async signal => {
+      const invalid = () => new Error(t('Choose a valid DataKit comparison summary JSON.', '请选择有效的 DataKit 对比摘要 JSON。'))
+      if (file.size > 1024 * 1024) throw new Error(t('Choose a summary file up to 1 MiB.', '请选择不超过 1 MiB 的摘要文件。'))
+      let content: unknown
+      try { content = JSON.parse(await file.text()) } catch { throw invalid() }
+      if (signal.aborted) return
+      if (!content || typeof content !== 'object' || Array.isArray(content)) throw invalid()
+      const document = content as Record<string, unknown>
+      const inputs = document.inputs
+      if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw invalid()
+      const values = inputs as Record<string, unknown>
+      const incomingKeys = values.keys
+      const incomingFilters = values.filters ?? []
+      const incomingType = values.change_type ?? ''
+      const tolerance = values.numeric_tolerance ?? '0'
+      const textTolerance = typeof tolerance === 'string' || typeof tolerance === 'number' ? String(tolerance) : ''
+      const operators = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', ...comparisonValuelessOperators])
+      if (!Array.isArray(incomingKeys) || !incomingKeys.length || incomingKeys.some(key => typeof key !== 'string' || !key) ||
+          new Set(incomingKeys).size !== incomingKeys.length || !Array.isArray(incomingFilters) || incomingFilters.length > 20 ||
+          typeof incomingType !== 'string' || !['', 'added', 'removed', 'modified'].includes(incomingType) ||
+          !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(textTolerance) || !Number.isFinite(Number(textTolerance))) throw invalid()
+      const parsedFilters: ComparisonFilter[] = incomingFilters.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid()
+        const filter = item as Record<string, unknown>
+        if (typeof filter.column !== 'string' || !filter.column || typeof filter.op !== 'string' || !operators.has(filter.op) ||
+            (!comparisonValuelessOperators.has(filter.op) && (typeof filter.value !== 'string' || !filter.value))) throw invalid()
+        return {column: filter.column, op: filter.op, ...(comparisonValuelessOperators.has(filter.op) ? {} : {value: filter.value as string})}
+      })
+      const provenance = document.input_versions
+      const parseSource = (value: unknown): Comparison['input_versions']['old'] | undefined => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+        const source = value as Record<string, unknown>
+        if (typeof source.id !== 'string' || !source.id || typeof source.name !== 'string' ||
+            typeof source.revision !== 'number' || !Number.isSafeInteger(source.revision) || source.revision < 0 ||
+            (source.snapshot_position !== undefined && (typeof source.snapshot_position !== 'number' || !Number.isSafeInteger(source.snapshot_position) || source.snapshot_position < 0))) return undefined
+        return {id: source.id, name: source.name, revision: source.revision, ...(source.snapshot_position === undefined ? {} : {snapshot_position: source.snapshot_position as number})}
+      }
+      const sources = provenance && typeof provenance === 'object' && !Array.isArray(provenance) ? provenance as Record<string, unknown> : {}
+      const original = parseSource(sources.old), updated = parseSource(sources.new)
+      setLoadedSources(original && updated ? {old: original, new: updated} : null)
+      setKeys(incomingKeys as string[]); setFilters(parsedFilters); setNumericTolerance(textTolerance); setChangeType(String(incomingType))
+      setOffset(0); setResult(undefined); setKeyIssue(undefined); setSelectedChange(undefined); setHistoryRow(undefined); setLoadedSettings(true)
+    })
+  }
+
+  async function compare(pageOffset = 0, recordTask = true) {
     const requestedSignature = comparisonSignature
     setKeyIssue(undefined)
     const response = await action.run(async signal => {
       try {
-        return await api<Comparison>('/compare', signal, {...comparisonInput(), offset: pageOffset, limit: 100})
+        return await api<Comparison>('/compare', signal, {...comparisonInput(), offset: pageOffset, limit: 100, ...(recordTask ? {operation_id: crypto.randomUUID().replaceAll('-', '')} : {})})
       } catch (error) {
         if (!(error instanceof ComparisonInputError)) throw error
         if (!signal.aborted && comparisonSignatureRef.current === requestedSignature) {
@@ -1463,23 +1726,60 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
         }
       }
     })
-    if (response && comparisonSignatureRef.current === requestedSignature) { setOffset(pageOffset); setResult(response); setComparedSignature(requestedSignature) }
+    if (response && comparisonSignatureRef.current === requestedSignature) { setOffset(pageOffset); setResult(response); setComparedSignature(requestedSignature); setSelectedChange(undefined); setHistoryRow(undefined) }
   }
 
-  if (datasets.length < 2) return <Empty t={t} message={t('Import a second dataset to compare versions', '导入第二个数据集即可对比版本')} />
   const issue = keyIssue?.signature === comparisonSignature ? keyIssue.issue : undefined
   const source = issue?.side === 'old' ? oldData : issue?.side === 'new' ? newData : undefined
+  const issuePosition = mode === 'history' ? (issue?.side === 'old' ? historyStep?.position : issue?.side === 'new' ? (newHistoryStep?.position ?? history?.position) : undefined) : undefined
+  const historicalIssue = issuePosition !== undefined && issuePosition !== history?.position
+
+  function openChangedRow(side: 'old' | 'new', row: number, column: string | null) {
+    if (!result || comparedSignature !== comparisonSignature) return
+    const input = result.input_versions[side]
+    if (mode === 'history' && input.snapshot_position !== undefined && input.snapshot_position !== history?.position) {
+      setHistoryRow({signature: comparisonSignature, position: input.snapshot_position, row, offset: 0})
+    } else onOpenRow?.(row, column, input.revision, input.id)
+  }
+
+  const historyPreview = historyRow?.signature === comparisonSignature ? <div>
+        <p className="tool-caption">{t(`Read-only snapshot step ${historyRow.position} · row ${historyRow.row + 1}. Historical values may differ from current data.`, `只读快照步骤 ${historyRow.position} · 第 ${historyRow.row + 1} 行。历史值可能与当前数据不同。`)}</p>
+        {historyRowError && <p className="tool-error" role="alert">{historyRowError}</p>}
+        {!historyRowData && !historyRowError && <p role="status">{t('Loading historical row…', '正在读取历史记录…')}</p>}
+        {historyRowData && <><DataTable t={t} result={{columns: [t('Field', '字段'), t('Value', '值')], rows: historyRowData.fields.map(field => [field.name, field.clipping === 'omitted' ? t('Value omitted from preview', '值过长，预览中省略') : field.value])}}/>
+          <p className="tool-caption">{t(`Showing ${historyRowData.field_offset + 1}–${historyRowData.field_offset + historyRowData.fields.length} of ${historyRowData.field_total} fields. Long values may be shortened.`, `显示 ${historyRowData.field_total} 个字段中的第 ${historyRowData.field_offset + 1}–${historyRowData.field_offset + historyRowData.fields.length} 个。较长的值可能被截短。`)}</p>
+          <div className="tool-actions"><button disabled={historyRow.offset === 0} onClick={() => setHistoryRow({...historyRow, offset: Math.max(0, historyRow.offset - 24)})}>{t('Previous fields', '上一组字段')}</button><button disabled={historyRowData.next_field_offset === null} onClick={() => setHistoryRow({...historyRow, offset: historyRowData.next_field_offset ?? historyRow.offset})}>{t('Next fields', '下一组字段')}</button><button onClick={() => setHistoryRow(undefined)}>{t('Close preview', '关闭预览')}</button></div></>}
+      </div> : null
 
   return <>
-    <Section title={t('Compare versions', '对比版本')} actions={<button className="primary" disabled={action.busy || !oldId || !newId || oldId === newId || !used.length || !filtersReady} onClick={() => void compare()}><GitCompare size={15} />{t('Compare datasets', '对比数据集')}</button>}>
-      <div className="tool-form">
+    <Section title={t('Compare versions', '对比版本')} actions={<><input ref={summaryFile} type="file" accept=".json,application/json" hidden onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void loadComparisonSettings(file) }}/><button disabled={action.busy} onClick={() => summaryFile.current?.click()}><Upload size={14}/>{t('Load summary settings', '载入摘要设置')}</button><button className="primary" disabled={action.busy || (mode === 'history' ? !historyStep || !oldData || !newData || historyStep.position === (newHistoryStep?.position ?? history?.position) : !oldId || !newId || oldId === newId) || !used.length || !!missingKeys.length || !filtersReady} onClick={() => void compare()}><GitCompare size={15} />{t('Compare datasets', '对比数据集')}</button></>}>
+      {loadedSettings && <div className="inline-status" role="status"><div><p>{t('Settings loaded. Review the selected inputs and revisions; the summary does not switch datasets or snapshots and no comparison has run.', '设置已载入。请核对当前选择的输入和版本；载入不会切换数据集或快照，也不会自动运行对比。')}</p>
+        {loadedSources ? <>
+          {(['old', 'new'] as const).map(side => <p key={side}>{side === 'old' ? t('Summary original', '摘要原始输入') : t('Summary new', '摘要新版输入')}：{loadedSources[side].name} · {t('Revision', '版本')} {loadedSources[side].revision}{loadedSources[side].snapshot_position !== undefined && ` · ${t('Snapshot step', '快照步骤')} ${loadedSources[side].snapshot_position}`}</p>)}
+          <p>{!selectedSources ? t('Waiting for the selected inputs.', '正在等待当前输入信息。') : sourcesMatch ? t('Input references match. Data bytes have not been verified by hash.', '输入引用一致；数据内容未通过哈希核验。') : t('The selected input references differ from the summary. Review them before running.', '当前输入引用与摘要不同，请在运行前核对。')}</p>
+        </> : <p>{t('This file has no complete input references to compare.', '该文件没有完整的输入引用可供核对。')}</p>}</div> <button className="bare" onClick={() => setLoadedSettings(false)}>{t('Dismiss', '关闭提示')}</button></div>}
+      <div className="tool-form"><Field label={t('Comparison source', '对比来源')}><Select value={mode} onChange={value => { setMode(value as 'datasets' | 'history'); setOffset(0); setResult(undefined) }} options={[["history", t('Dataset snapshots', '同一数据集的快照')], ["datasets", t('Two datasets', '两个数据集')]]}/></Field></div>
+      {mode === 'history' ? <>
+        <p className="tool-caption">{t('Compare any two retained snapshots or the current dataset. Position identifies a saved step; revision protects against concurrent changes.', '对比同一数据集的两个保留快照或当前数据。步骤编号标识快照，数据集版本用于防止并发更改。')}</p>
+        {historyError && <p className="error-banner" role="alert">{historyError}</p>}
+        {history && !historyStep && <p className="tool-caption">{t('No other available snapshots. Edit or import another dataset to compare.', '没有其他可用快照。可先编辑数据，或导入另一份数据集进行对比。')}</p>}
+        <div className="tool-form"><Field label={t('Original snapshot', '原始快照')}><Select value={historyPosition} onChange={value => { setHistoryPosition(value); setResult(undefined); setOffset(0) }} options={(history?.steps ?? []).filter(step => step.snapshot_available).map(step => [String(step.position), t(`Step ${step.position} · ${step.op}`, `步骤 ${step.position} · ${step.op}`)])} placeholder={t('Choose a snapshot', '选择快照')}/></Field>
+        <Field label={t('New snapshot', '新版快照')}><Select value={newHistoryPosition} onChange={value => { setNewHistoryPosition(value); setResult(undefined); setOffset(0) }} options={[["current", t('Current dataset', '当前数据集')], ...(history?.steps ?? []).filter(step => step.snapshot_available && step.position !== history?.position).map((step): Option => [String(step.position), t(`Step ${step.position} · ${step.op}`, `步骤 ${step.position} · ${step.op}`)])]}/></Field></div>
+      </> : <div className="tool-form">
         <Field label={t('Original dataset', '原始数据集')}><Select options={choices} value={oldId} onChange={value => { setOldId(value); setOffset(0); setResult(undefined) }} /></Field>
         <Field label={t('New dataset', '新版数据集')}><Select options={choices} value={newId} onChange={value => { setNewId(value); setOffset(0); setResult(undefined) }} /></Field>
-      </div>
+      </div>}
       <p className="tool-caption">{t('Select one or more shared fields that uniquely identify each row.', '选择一个或多个能够唯一标识记录的共同字段。')}</p>
-      <ColumnPicker columns={columns} value={used} onChange={value => { setKeys(value); setOffset(0); setResult(undefined) }} t={t} />
+      {oldData && newData && <p className="tool-caption">{t('Current input revisions', '当前输入版本')}：{oldData.name} · {oldData.revision} / {newData.name} · {newData.revision}</p>}
+      {missingKeys.length > 0 && <p className="tool-error" role="alert">{t(`Selected keys are not shared by the current inputs: ${missingKeys.join(', ')}. Select matching inputs or choose keys again.`, `当前输入缺少共同键字段：${missingKeys.join('、')}。请选择匹配的输入或重新选择键字段。`)}</p>}
+      <ColumnPicker columns={columns} value={keys} onChange={value => { setKeys(value); setOffset(0); setResult(undefined) }} t={t} />
       <div className="tool-form"><Field label={t('Absolute numeric tolerance', '绝对数值容差')}><input type="number" min="0" step="any" value={numericTolerance} onChange={event => { setNumericTolerance(event.target.value); setOffset(0); setResult(undefined) }} /></Field></div>
-      <details className="tool-details">
+      {oldData && newData && invalidFilters.length > 0 && <div className="tool-error" role="alert">
+        <p>{t('Fix the source filters before comparing:', '请先修正源记录筛选条件：')}</p>
+        <ul>{invalidFilters.map(({index, column, reason}) => <li key={index}>{t(`Filter ${index + 1}`, `条件 ${index + 1}`)} · {column}：{reason}</li>)}</ul>
+        <button type="button" onClick={() => { if (comparisonFilterDetails.current) { comparisonFilterDetails.current.open = true; comparisonFilterDetails.current.querySelector<HTMLElement>('summary')?.focus() } }}>{t('Review source filters', '检查筛选条件')}</button>
+      </div>}
+      <details ref={comparisonFilterDetails} className="tool-details">
         <summary>{t('Filter source rows', '筛选源记录')}{filters.length ? ` (${filters.length})` : ''}</summary>
         <p className="tool-caption">{t('Both inputs use every condition before comparing keys. A record that enters or leaves this scope appears as added or removed.', '两份输入先按全部条件筛选，再按键对比。记录进入或离开此范围时，会显示为新增或删除。')}</p>
         {filters.map((filter, index) => {
@@ -1504,7 +1804,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
           const [op] = comparisonOperators(t, filterTypes.get(column))[0]
           setFilters(current => [...current, {column, op, value: ''}])
         }}><Plus size={14}/>{t('Add source filter', '添加源记录筛选')}</button>
-        {!filterChoices.length && <p className="tool-caption">{t('Source filters require a field with the same name and type in both datasets.', '源记录筛选要求两个数据集有名称和类型相同的字段。')}</p>}
+        {!filterChoices.length && <p className="tool-caption">{t('Source filters require a shared field with matching types, or decimal fields with different precision or scale.', '源记录筛选要求共同字段的类型一致；精确小数字段的小数位数或精度可以不同。')}</p>}
       </details>
       <Field label={t('Filter row changes', '筛选记录差异')}><Select value={changeType} onChange={value => { setChangeType(value); setOffset(0); setResult(undefined) }} placeholder={t('All changes', '全部差异')} options={[[ 'added', t('Added', '新增')], ['removed', t('Removed', '删除')], ['modified', t('Modified', '修改')]]} /></Field>
       <p className="tool-caption">{t('Differences no larger than this are treated as equal for numeric row fields. Zero means exact comparison; summary statistics remain exact.', '数值记录字段的差异小于或等于此值时按相同处理。0 表示精确比较；统计摘要仍按精确值计算。')}</p>
@@ -1522,10 +1822,11 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
         `${issue.column} uses ${issue.old_type} in the original dataset and ${issue.new_type} in the new one. Cast the field to the same type in both datasets or choose another key.`,
         `${issue.column} 在原始数据集为 ${issue.old_type}，在新版数据集为 ${issue.new_type}。请将两边转换为相同类型，或选择其他键。`,
       ) : t(`${issue.column} must be present in both datasets. Choose another key.`, `两个数据集都要包含 ${issue.column}。请选择其他键。`)}</p>
-      {source && onOpenRow && <div className="tool-actions">
+      {source && (onOpenRow || historicalIssue) && <div className="tool-actions">
         {[issue.first_row, issue.row].filter((row): row is number => row !== undefined).map(row => <button key={row}
-          onClick={() => onOpenRow(row, issue.column, source.revision, source.id)}>{t(`Open row ${row + 1}`, `定位第 ${row + 1} 行`)}</button>)}
+          onClick={() => { if (historicalIssue && issuePosition !== undefined) setHistoryRow({signature: comparisonSignature, position: issuePosition, row, offset: 0}); else onOpenRow?.(row, issue.column, source.revision, source.id) }}>{historicalIssue ? t(`Inspect historical row ${row + 1}`, `查看历史第 ${row + 1} 行`) : t(`Open row ${row + 1}`, `定位第 ${row + 1} 行`)}</button>)}
       </div>}
+      {historicalIssue && historyRow?.position === issuePosition && historyPreview}
     </Section>}
     {result && comparedSignature !== comparisonSignature && <p className="tool-caption" role="status">{t('Inputs changed. Compare again before reviewing or exporting.', '输入已变化，请重新对比后再查看或导出。')}</p>}
     {result && comparedSignature === comparisonSignature && <>
@@ -1535,20 +1836,27 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
           const matched = result.scope[side].matched_rows.toLocaleString()
           const total = result.scope[side].source_rows.toLocaleString()
           const label = side === 'old' ? t('Original', '原始') : t('New', '新版')
-          return <p key={side} className="tool-caption">{label} · {source.name} · {t('Revision', '版本')} {source.revision} · {t(`${matched} of ${total} rows compared`, `对比 ${matched} / ${total} 行`)}</p>
+          return <p key={side} className="tool-caption">{label} · {source.name} · {t('Revision', '版本')} {source.revision}{source.snapshot_position !== undefined && ` · ${t('Snapshot step', '快照步骤')} ${source.snapshot_position}`} · {t(`${matched} of ${total} rows compared`, `对比 ${matched} / ${total} 行`)}</p>
         })}
         <div className="tool-metrics">{[['added', t('Added', '新增')], ['removed', t('Removed', '删除')], ['modified', t('Modified', '修改')]].map(([key, label]) => <div key={key}><span>{label}</span><strong>{show(result[key as keyof Comparison])}</strong></div>)}</div>
       </Section>
       <Section title={t('Row changes', '记录差异')} actions={<>
-        <button disabled={action.busy || offset === 0} onClick={() => void compare(Math.max(0, offset - 100))}>{t('Previous', '上一页')}</button>
-        <button disabled={action.busy || offset + result.changes.length >= result.changes_total} onClick={() => void compare(offset + 100)}>{t('Next', '下一页')}</button>
+        <button disabled={action.busy || offset === 0} onClick={() => void compare(Math.max(0, offset - 100), false)}>{t('Previous', '上一页')}</button>
+        <button disabled={action.busy || offset + result.changes.length >= result.changes_total} onClick={() => void compare(offset + 100, false)}>{t('Next', '下一页')}</button>
         <button disabled={action.busy || !result.changes_total} onClick={() => void reportExport.run('/compare/export', comparisonInput())}><Download size={14} />JSONL</button>
       </>}>
         <p className="tool-caption">{t(`Showing ${result.changes_total === 0 ? 0 : offset + 1}–${Math.min(offset + result.changes.length, result.changes_total)} of ${result.changes_total} row changes.`, `显示第 ${result.changes_total === 0 ? 0 : offset + 1}–${Math.min(offset + result.changes.length, result.changes_total)} 条，共 ${result.changes_total} 条差异。`)}</p>
-        <DataTable t={t} result={{ columns: [t('Change', '变更'), t('Key', '键'), t('Field', '字段'), t('Before', '原值'), t('After', '新值')], rows: result.changes.flatMap(change => {
+        <p className="tool-caption">{t('Row numbers refer to each complete input before source filters.', '行号对应筛选前各自完整输入的数据行。')}</p>
+        <DataTable t={t} result={{ columns: [t('Change', '变更'), t('Key', '键'), t('Field', '字段'), t('Before', '原值'), t('After', '新值'), t('Original row', '原始行'), t('New row', '新版行')], rows: result.changes.flatMap(change => {
           const label = { added: t('Added', '新增'), removed: t('Removed', '删除'), modified: t('Modified', '修改') }[change.type] ?? change.type
-          return change.fields?.length ? change.fields.map(field => [label, change.key, field.column, field.old, field.new]) : [[label, change.key, null, change.before, change.after]]
-        }) }} />
+          const rows = [change.old_row === null ? null : change.old_row + 1, change.new_row === null ? null : change.new_row + 1]
+          return change.fields?.length ? change.fields.map(field => [label, change.key, field.column, field.old, field.new, ...rows]) : [[label, change.key, null, change.before, change.after, ...rows]]
+        }) }} onRow={row => { if (Array.isArray(row)) { setHistoryRow(undefined); setSelectedChange({signature: comparisonSignature, oldRow: typeof row[5] === 'number' ? row[5] - 1 : null, newRow: typeof row[6] === 'number' ? row[6] - 1 : null, column: typeof row[2] === 'string' ? row[2] : null}) } }} />
+        {historyPreview}
+        {selectedChange?.signature === comparisonSignature && <div className="tool-actions">
+          {selectedChange.oldRow !== null && <button onClick={() => openChangedRow('old', selectedChange.oldRow!, selectedChange.column)}>{t(`Open original row ${selectedChange.oldRow + 1}`, `查看原始第 ${selectedChange.oldRow + 1} 行`)}</button>}
+          {selectedChange.newRow !== null && <button onClick={() => openChangedRow('new', selectedChange.newRow!, selectedChange.column)}>{t(`Open new row ${selectedChange.newRow + 1}`, `查看新版第 ${selectedChange.newRow + 1} 行`)}</button>}
+        </div>}
       </Section>
       <Section title={t('Schema changes', '字段与类型变更')}>
         <DataTable t={t} result={{ columns: [t('Change', '变更'), t('Field', '字段'), t('Before', '原类型'), t('After', '新类型')], rows: [

@@ -8,6 +8,7 @@ import {
 import Browser, { typeMark, type CellReview } from './Browser'
 import CellReviewPanel from './CellReviewPanel'
 import DeliveryVerificationDialog from './DeliveryVerificationDialog'
+import ComparisonVerificationDialog from './ComparisonVerificationDialog'
 import HistoryCleanupDialog from './HistoryCleanupDialog'
 import ImportDialog, { readImportDraft } from './ImportDialog'
 import InspectorFields from './InspectorFields'
@@ -80,6 +81,7 @@ export default function App() {
   const [historyCleanup, setHistoryCleanup] = useState(false)
   const [taskHistory, setTaskHistory] = useState(false)
   const [deliveryVerification, setDeliveryVerification] = useState(false)
+  const [comparisonVerification, setComparisonVerification] = useState(false)
   const [storage, setStorage] = useState<StorageStatus>()
   const [storageError, setStorageError] = useState('')
   const [recovery, setRecovery] = useState<WorkspaceRecovery>()
@@ -471,6 +473,7 @@ export default function App() {
           {workspaceMenu && <div className="mini-menu workspace-menu"><button disabled={working} onClick={() => void backupWorkspace()}><Download size={14}/>{t('Download workspace backup', '下载工作区备份')}</button><button disabled={working} onClick={chooseWorkspaceRestore}><Upload size={14}/>{t('Restore from backup', '从备份恢复')}</button>
             <button onClick={() => {setWorkspaceMenu(false); setTaskHistory(true)}}><HistoryIcon size={14}/>{t('Workspace task history', '工作区任务历史')}</button>
             <button onClick={() => {setWorkspaceMenu(false); setDeliveryVerification(true)}}><ShieldCheck size={14}/>{t('Verify delivery ZIP', '核验交付 ZIP')}</button>
+            <button onClick={() => {setWorkspaceMenu(false); setComparisonVerification(true)}}><ShieldCheck size={14}/>{t('Verify or count comparison export', '核验或统计对比导出')}</button>
             <button disabled={working || (!datasets.length && !storage?.pending_history_files)} onClick={() => {setWorkspaceMenu(false); setHistoryCleanup(true)}}><HistoryIcon size={14}/>{t('Clean up undo snapshots', '清理撤销快照')}</button>
             {storage && <div className="workspace-recovery-note"><strong>{t('Storage', '存储')}</strong><p>{t('Current snapshots', '当前快照')}：{sizeLabel(storage.current_bytes)}<br />{t('Other history snapshots', '其他历史快照')}：{sizeLabel(storage.history_bytes)}<br />{t('Free disk space', '磁盘可用空间')}：{sizeLabel(storage.free_bytes)}<br />{t('Snapshot count', '快照数量')}：{storage.snapshot_count}</p>{storage.missing_snapshots > 0 && <p role="alert">{t(`${storage.missing_snapshots} referenced snapshots are missing or inaccessible.`, `${storage.missing_snapshots} 个已引用快照缺失或无法访问。`)}</p>}<p>{t('Editing after undo removes the redo branch. Removing a dataset removes its snapshots.', '撤销后再编辑会删除重做分支；移除数据集会删除其快照。')}</p></div>}
             {storage && storage.pending_history_files > 0 && <p className="workspace-recovery-note" role="status">
@@ -622,6 +625,10 @@ export default function App() {
     }} />}
     {deliveryVerification && <DeliveryVerificationDialog lang={lang} onClose={() => {
       setDeliveryVerification(false)
+      requestAnimationFrame(() => workspaceMenuButton.current?.focus())
+    }} />}
+    {comparisonVerification && <ComparisonVerificationDialog lang={lang} onClose={() => {
+      setComparisonVerification(false)
       requestAnimationFrame(() => workspaceMenuButton.current?.focus())
     }} />}
     <div className="visually-hidden" role="status" aria-atomic="true">{notice}</div>

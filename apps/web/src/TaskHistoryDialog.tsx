@@ -7,7 +7,7 @@ import { downloadPrepared, pipelinePhase, saveJSON, type ConversionReceipt } fro
 
 type TaskReceipt = {
   id: string
-  kind: 'pipeline' | 'cleaning' | 'conversion'
+  kind: 'pipeline' | 'cleaning' | 'conversion' | 'comparison' | 'comparison_export'
   state: 'queued' | 'running' | 'committing' | 'succeeded' | 'failed' | 'cancelled'
   phase: string
   progress: number
@@ -16,11 +16,14 @@ type TaskReceipt = {
   error: string | null
   dataset_id: string
   input_revision: number
-  input_versions: {id: string; name: string; revision: number}[]
+  input_versions: {id: string; name: string; revision: number; side?: 'old' | 'new'; snapshot_position?: number}[]
   output_revision: number | null
   output_rows: number | null
   can_download_delivery: boolean
   conversion_filename: string | null
+  has_comparison_receipt: boolean
+  has_comparison_export_receipt: boolean
+  comparison_export_file: {filename: string; rows: number; bytes: number; sha256: string; can_reproduce: boolean} | null
 }
 
 export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose: () => void}) {
@@ -35,7 +38,7 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
     queued: t('Queued', '排队中'), running: t('Running', '处理中'), committing: t('Saving', '正在保存'),
     succeeded: t('Succeeded', '已完成'), failed: t('Failed', '失败'), cancelled: t('Cancelled', '已取消'),
   }
-  const kindLabels = {pipeline: t('Pipeline', '流水线'), cleaning: t('Cleaning', '清洗'), conversion: t('Conversion', '格式转换')}
+  const kindLabels = {pipeline: t('Pipeline', '流水线'), cleaning: t('Cleaning', '清洗'), conversion: t('Conversion', '格式转换'), comparison: t('Comparison', '文件对比'), comparison_export: t('Comparison export', '对比明细导出')}
   const date = new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en', {dateStyle: 'medium', timeStyle: 'short'})
 
   async function perform(work: (signal: AbortSignal) => Promise<void>) {
@@ -91,11 +94,25 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
     })
   }
 
+  function downloadComparisonReceipt(id: string) {
+    void perform(async signal => {
+      const task = await request<{result: {comparison_receipt: unknown}}>('/jobs/' + encodeURIComponent(id), undefined, 'GET', signal)
+      if (!signal.aborted) saveJSON(task.result.comparison_receipt, 'comparison-summary.json')
+    })
+  }
+
+  function downloadComparisonExportReceipt(id: string) {
+    void perform(async signal => {
+      const task = await request<{result: {comparison_export_receipt: unknown}}>('/jobs/' + encodeURIComponent(id), undefined, 'GET', signal)
+      if (!signal.aborted) saveJSON(task.result.comparison_export_receipt, 'comparison-export-receipt.json')
+    })
+  }
+
   return <dialog ref={modal} className="dialog task-history-dialog" aria-labelledby={title}
     onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); close()}}>
     <header><div className="dialog-icon"><History size={19}/></div><div>
       <h2 id={title}>{t('Workspace task history', '工作区任务历史')}</h2>
-      <p>{t('Up to 100 recent cleaning, conversion and pipeline tasks, including interrupted runs.', '最近最多 100 项清洗、格式转换和流水线任务，包含中断的运行。')}</p>
+      <p>{t('Up to 100 recent cleaning, conversion, comparison and pipeline tasks, including interrupted runs.', '最近最多 100 项清洗、格式转换、文件对比和流水线任务，包含中断的运行。')}</p>
     </div></header>
     <div className="dialog-body task-history-body">
       {working && <p role="status">{t('Working…', '处理中…')}</p>}
@@ -109,23 +126,28 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
         const cancellable = (receipt.state === 'running' || receipt.state === 'queued')
           && receipt.phase !== 'cancelling at the next safe boundary'
         return <details className="task-receipt" key={receipt.id}>
-          <summary><span>{name} · {kind} · {labels[receipt.state]}</span><time dateTime={created.toISOString()}>{date.format(created)}</time></summary>
+          <summary><span>{name} · {kind} · {receipt.kind === 'comparison_export' && receipt.state === 'succeeded' ? t('Prepared', '已准备') : labels[receipt.state]}</span><time dateTime={created.toISOString()}>{date.format(created)}</time></summary>
           <div className="task-receipt-body">
-            <p>{pipelinePhase(receipt.phase, t)}{receipt.state === 'running' ? ` · ${receipt.progress}%` : ''}</p>
+            <p>{receipt.kind === 'comparison_export' && receipt.state === 'succeeded' ? t('Download prepared', '下载文件已准备') : pipelinePhase(receipt.phase, t)}{receipt.state === 'running' ? ` · ${receipt.progress}%` : ''}</p>
             {receipt.error && <p className="error-banner">{localizeError(receipt.error, lang)}</p>}
             <dl>
               <div><dt>{t('Task ID', '任务 ID')}</dt><dd><code>{receipt.id}</code></dd></div>
-              <div><dt>{t('Primary input', '主输入')}</dt><dd>{name} · {t('Revision', '版本')} {receipt.input_revision}</dd></div>
-              {receipt.input_versions.filter(input => input.id !== receipt.dataset_id).map(input =>
-                <div key={input.id}><dt>{t('Secondary input', '副输入')}</dt><dd>{input.name} · {t('Revision', '版本')} {input.revision}</dd></div>)}
+              {(receipt.kind === 'comparison' || receipt.kind === 'comparison_export') ? receipt.input_versions.map((input, index) => <div key={index}><dt>{input.side === 'old' ? t('Original input', '原始输入') : t('New input', '新版输入')}</dt><dd>{input.name} · {t('Revision', '版本')} {input.revision}{input.snapshot_position !== undefined && ` · ${t('Snapshot step', '快照步骤')} ${input.snapshot_position}`}</dd></div>) : <>
+                <div><dt>{t('Primary input', '主输入')}</dt><dd>{name} · {t('Revision', '版本')} {receipt.input_revision}</dd></div>
+                {receipt.input_versions.filter(input => input.id !== receipt.dataset_id).map(input =>
+                  <div key={input.id}><dt>{t('Secondary input', '副输入')}</dt><dd>{input.name} · {t('Revision', '版本')} {input.revision}</dd></div>)}
+              </>}
               {receipt.output_revision !== null && <div><dt>{t('Result', '结果')}</dt><dd>{t('Revision', '版本')} {receipt.output_revision}
                 {receipt.output_rows !== null && ` · ${receipt.output_rows.toLocaleString()} ${t('rows', '行')}`}
                 {receipt.output_revision === receipt.input_revision && ` · ${t('No changes', '无更改')}`}</dd></div>}
               {receipt.conversion_filename && <div><dt>{t('Exported file name', '导出文件名')}</dt><dd>{receipt.conversion_filename}</dd></div>}
+              {receipt.comparison_export_file && <><div><dt>{t('Prepared file', '已准备文件')}</dt><dd>{receipt.comparison_export_file.filename} · {receipt.comparison_export_file.rows.toLocaleString()} {t('rows', '行')} · {receipt.comparison_export_file.bytes.toLocaleString()} {t('bytes', '字节')}</dd></div><div><dt>SHA-256</dt><dd><code>{receipt.comparison_export_file.sha256}</code></dd></div></>}
               {receipt.finished_at !== null && <div><dt>{t('Finished', '结束时间')}</dt><dd>{date.format(receipt.finished_at * 1000)}</dd></div>}
             </dl>
             {cancellable && <button disabled={working} onClick={() => cancelTask(receipt.id)}>{t('Cancel task', '取消任务')}</button>}
             {receipt.can_download_delivery && <button disabled={working} onClick={() => downloadDelivery(receipt.id)}>{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
+            {receipt.has_comparison_export_receipt && <><p>{t('The file was prepared for download; this does not confirm it was saved. The temporary download expires, so export again if needed.', '文件已准备供下载，但不能确认浏览器已保存。临时下载会过期，需要时请重新导出。')}</p><p>{receipt.comparison_export_file?.can_reproduce ? t('Both original inputs have recorded provenance; try reproducing with those files and the same DataKit version.', '两侧原始输入均有来源记录，可用原文件和相同版本的 DataKit 尝试复算。') : t('This receipt lacks original provenance for both inputs, so automatic reproduction from source files is unavailable.', '本回执缺少两侧原始输入的完整来源，无法用原文件自动复算。')}</p><button disabled={working} onClick={() => downloadComparisonExportReceipt(receipt.id)}>{t('Download export receipt', '下载导出回执')}</button></>}
+            {receipt.has_comparison_receipt && <><p>{t('The summary is retained. Run the comparison again to view or export row details.', '已保留对比摘要。如需查看或导出记录明细，请重新对比。')}</p><button disabled={working} onClick={() => downloadComparisonReceipt(receipt.id)}>{t('Download comparison summary', '下载对比摘要')}</button></>}
             {receipt.conversion_filename && <><p>{t('The receipt remains available here. To obtain the converted file again, preview and export it again.', '这里可下载转换回执。如需再次获取转换文件，请重新预览并导出。')}</p><button disabled={working} onClick={() => downloadConversionReceipt(receipt.id)}>{t('Download receipt JSON', '下载回执 JSON')}</button></>}
           </div>
         </details>

@@ -1,11 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (public preview candidate)
+
+This candidate has not yet completed independent user or actual screen-reader trials. Comparison export reproduction requires original imported files with recorded provenance and the same DataKit version; derived snapshots and older receipts may not be reproducible.
+
+- Count added, removed and modified records directly from a comparison JSONL in the workbench or with `datakit summarize-comparison-export`.
+
+- Filter comparison inputs with differing decimal scales without rounding or floating-point conversion. Match decimal keys exactly across precision and scale differences.
+
+- Record workbench comparison status, input versions and a recoverable summary in task history. Record JSONL export preparation, input versions and output SHA-256 separately from the browser download. Verify a saved JSONL against its export receipt in the workbench or CLI. Record original input provenance and reproduce eligible comparison exports from the original files.
+
+- Compare a loaded quality report against a new workbench scan and recorded import provenance; optionally verify an original file by its SHA-256 without importing it. Locate evidence in original CSV, TSV, or Excel files after verifying the file and parsed snapshot. Export page-scoped evidence with verified locations and scan metadata. Verify the exported page and original file with `datakit validate --verify-evidence`. The workbench can also reopen and verify the evidence page against the selected original file.
+
+- Reuse comparison settings from summary JSON while requiring review of selected inputs and shared keys. Preserve missing composite keys until explicitly changed, and explain invalid source filters. Show the recorded input references and flag differences from the current selection.
+
+- Trace comparison changes back to their original input rows, even when source filters are applied.
+
+- Compare two retained dataset snapshots or a snapshot with its current state, including guarded JSONL export. Snapshot fields are loaded only for the selected step, keeping ordinary history and cleaning templates compact. Inspect historical rows when comparison keys are missing or duplicated.
+
+- Keep data browser row numbers aligned with the current dataset revision after filtering and sorting.
+- Expand the row-number column for larger datasets so high row numbers remain readable.
+- Explain when a saved row moves outside the current page or filtered results, and clear the notice when the row returns or the dataset revision changes.
 
 ## 0.2.1
 
 - Clarify the expected result-file checksum and explain how to obtain converted files from task history.
-
 - Reject Labs page builds when the installed DataKit version differs from the checkout, so generated examples carry the correct version.
 - Open separate technical-service briefs for file diagnosis and workflow customization from the DataKit project page, and include the originating case and version in the local download.
 - Use a configured Labs inbox to open a mail draft from the brief, and save a complete text file when the visitor needs to attach a long request.

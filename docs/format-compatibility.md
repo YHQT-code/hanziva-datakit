@@ -44,7 +44,7 @@ Search and page through source field mappings, export field choices, and wide re
 
 Preview and export read the selected fields from the pinned dataset revisions before merging. The workbench checks the cumulative decoded input and the merged frame against the 512 MiB processing limit. Type-coercion warnings cover the fields used in the output.
 
-Comparison keys must have the same field types in both datasets. Nulls, blank strings, and non-finite numbers cannot identify rows. For a duplicate key, the workbench links to both the first record and the duplicate. Comparison previews and report exports check both source snapshots against a combined 512 MiB processing limit. Preview calculation checks cancellation and its 120-second time limit at safe boundaries.
+Comparison keys require matching types, except that decimal precision and scale may differ. Decimal key values match exactly; numeric tolerance does not apply to keys. Nulls, blank strings, and non-finite numbers cannot identify rows. For a duplicate key, the workbench links to both the first record and the duplicate. Comparison previews and report exports check both source snapshots against a combined 512 MiB processing limit. Preview calculation checks cancellation and its 120-second time limit at safe boundaries.
 
 ## Spreadsheet formula safety
 

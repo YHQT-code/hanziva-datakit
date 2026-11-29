@@ -843,6 +843,11 @@ def _numeric_differences(old: pl.DataFrame, new: pl.DataFrame, common: list[str]
             yield {"column": column, "before": before, "after": after, "delta": delta}
 
 
+def _comparison_types_compatible(left, right):
+    """Decimal scale changes preserve exact numeric equality; other types stay strict."""
+    return left == right or (left.is_decimal() and right.is_decimal())
+
+
 def _filter_comparison_inputs(old, new, filters, check_cancel):
     if filters is None:
         filters = []
@@ -860,18 +865,20 @@ def _filter_comparison_inputs(old, new, filters, check_cancel):
         name, op, value = condition.get("column"), condition.get("op"), condition.get("value")
         if not isinstance(name, str) or not isinstance(op, str) or op not in operators:
             raise ValueError("Each comparison filter needs a field and an operator.")
-        if name not in old_schema or name not in new_schema or old_schema[name] != new_schema[name]:
-            raise ValueError("Comparison filter fields must have the same name and type in both datasets.")
+        if name not in old_schema or name not in new_schema:
+            raise ValueError("Comparison filter fields must have the same name and compatible types in both datasets.")
+        old_type, new_type = old_schema[name], new_schema[name]
+        if not _comparison_types_compatible(old_type, new_type):
+            raise ValueError("Comparison filter fields must have the same name and compatible types in both datasets.")
         if op not in optional_value and (type(value) not in {str, int, float, bool}
                                           or (isinstance(value, float) and not math.isfinite(value))):
             raise ValueError("Provide a scalar value for the comparison filter.")
         conditions.append({"column": name, "op": op, **({"value": value} if op not in optional_value else {})})
-    predicates = [filter_expression(old_schema, condition["column"], condition["op"], condition.get("value"))
-                  for condition in conditions]
-
     def apply(frame):
         if check_cancel is not None:
             check_cancel()
+        predicates = [filter_expression(frame.schema, condition["column"], condition["op"], condition.get("value"))
+                      for condition in conditions]
         marker = "__datakit_comparison_row"
         while marker in frame:
             marker += "_"
@@ -897,7 +904,7 @@ def _diff_context(old: pl.DataFrame, new: pl.DataFrame, keys: list[str], check_c
     for name in keys:
         if name not in old_schema or name not in new_schema:
             raise ComparisonKeyError(f"Comparison key {name!r} must exist in both datasets", 'missing_field', name)
-        if old_schema[name] != new_schema[name]:
+        if not _comparison_types_compatible(old_schema[name], new_schema[name]):
             raise ComparisonKeyError(
                 f"Comparison key {name!r} has different types: {old_schema[name]} vs {new_schema[name]}. "
                 "Convert both key fields to the same type before comparing.",
@@ -959,7 +966,7 @@ def _values_equal(before, after, tolerance: Decimal) -> bool:
     return False
 
 
-def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal(0), check_cancel=None):
+def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal(0), check_cancel=None, source_rows=(None, None)):
     old_values = _comparison_frame(old)
     new_values = _comparison_frame(new)
     old_types, new_types = old.schema, new.schema
@@ -983,6 +990,9 @@ def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal
 
     show_old, show_new = presenter(old), presenter(new)
 
+    def source_row(side, position):
+        return int(source_rows[side][position]) if source_rows[side] is not None else position
+
     def same(name, before, after):
         left_kind, right_kind = _temporal_kind(old_types[name]), _temporal_kind(new_types[name])
         if left_kind or right_kind:
@@ -997,7 +1007,7 @@ def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal
         if key not in previous:
             after = show_new(position)
             yield {"type": "added", "key": {name: after[name] for name in keys},
-                   "before": None, "after": after, "fields": []}
+                   "before": None, "after": after, "fields": [], "old_row": None, "new_row": source_row(1, position)}
             continue
         old_position = previous[key]
         before_values = old_values.row(old_position, named=True)
@@ -1007,14 +1017,14 @@ def _iter_changes(old, new, keys, previous, current, compared, tolerance=Decimal
             before, after = show_old(old_position), show_new(position)
             fields = [{"column": name, "old": before[name], "new": after[name]} for name in changed]
             yield {"type": "modified", "key": {name: after[name] for name in keys},
-                   "before": before, "after": after, "fields": fields}
+                   "before": before, "after": after, "fields": fields, "old_row": source_row(0, old_position), "new_row": source_row(1, position)}
     for index, (key, position) in enumerate(previous.items()):
         if check_cancel is not None and index % 1024 == 0:
             check_cancel()
         if key not in current:
             before = show_old(position)
             yield {"type": "removed", "key": {name: before[name] for name in keys},
-                   "before": before, "after": None, "fields": []}
+                   "before": before, "after": None, "fields": [], "old_row": source_row(0, position), "new_row": None}
 
 
 def validate_change_type(value):
@@ -1032,7 +1042,7 @@ def iter_diff_changes(old: pl.DataFrame, new: pl.DataFrame, keys: list[str],
     selected = validate_change_type(change_type)
     old, new, source_rows, _ = _filter_comparison_inputs(old, new, filters, check_cancel)
     previous, current, _, _, compared = _diff_context(old, new, keys, check_cancel, source_rows)
-    changes = _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel)
+    changes = _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel, source_rows)
     return (change for change in changes if selected is None or change['type'] == selected)
 
 
@@ -1055,7 +1065,7 @@ def diff(
     counts = dict.fromkeys(("added", "removed", "modified"), 0)
     changes = []
     total = 0
-    for change in _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel):
+    for change in _iter_changes(old, new, keys, previous, current, compared, tolerance, check_cancel, source_rows):
         counts[change["type"]] += 1
         if selected is not None and change['type'] != selected:
             continue

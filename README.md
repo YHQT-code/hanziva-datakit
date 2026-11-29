@@ -40,6 +40,8 @@ For an isolated Python environment, substitute `uv sync` and `uv run datakit ser
 
 ## Workflows
 
+In the data browser, row numbers identify positions in the current dataset revision. Filtering and sorting preserve those numbers, so they match the edit dialog and field review. They are distinct from physical line numbers in the original file.
+
 | Tool | What you can do |
 | --- | --- |
 | Import & browser | Stage several files, inspect detected text settings, select multiple Excel worksheets or one SQLite table, lock CSV/TSV/XLSX fields to text, integer, number, exact decimal, boolean, date or datetime, inspect conversion failures by source row, preview rows, and import. When cache space is available, confirming the same preview reuses its parsed frame from a temporary local cache. Batch import shows progress and can stop after the current file or workbook sheet finishes. Successful items remain available, and you can continue with the remaining items in the same dialog. Search, filter, sort, hide or pin fields, expand nested cell values, and edit scalar cells by double click or keyboard. Field layout preferences persist per dataset in this browser. |

@@ -252,14 +252,14 @@ class Workspace:
                 result, json.dumps(task["input_versions"], ensure_ascii=False),
                 task.get("kind", "pipeline"), task.get("request_key"),
             ))
-            if task.get("kind") == "conversion" and task["state"] in {"succeeded", "failed", "cancelled"}:
+            if task.get("kind") in {"conversion", "comparison", "comparison_export"} and task["state"] in {"succeeded", "failed", "cancelled"}:
                 db.execute("""
                     DELETE FROM pipeline_tasks WHERE id IN (
                         SELECT id FROM pipeline_tasks
-                        WHERE kind='conversion' AND state IN ('succeeded','failed','cancelled')
+                        WHERE kind=? AND state IN ('succeeded','failed','cancelled')
                         ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 100
                     )
-                """)
+                """, (task['kind'],))
 
     def pipeline_task(self, identifier):
         with self.db() as db:
@@ -312,6 +312,10 @@ class Workspace:
                 task["error"] = (
                     "The service stopped before the conversion completed. Preview and export it again."
                     if task["kind"] == "conversion" else
+                    "The service stopped before the comparison finished. Run it again; the input data was not changed."
+                    if task["kind"] == "comparison" else
+                    "The service stopped before the comparison export was prepared. Export it again; the input data was not changed."
+                    if task["kind"] == "comparison_export" else
                     "The service stopped before the task committed; the previous dataset revision is intact."
                 )
             self.save_pipeline_task(task)
@@ -439,6 +443,24 @@ class Workspace:
     def get(self, identifier):
         with self.db() as db:
             return self._public(self._record(db, identifier))
+
+    def current_snapshot_position(self, identifier, revision):
+        """Return the cursor for a revision while the caller holds the workspace lock."""
+        with self.db() as db:
+            row = self._record(db, identifier)
+            self._require_revision(row, revision)
+            return row['cursor']
+
+    def import_source_for_snapshot(self, identifier, revision, position):
+        """Return recorded provenance only for the original retained import snapshot."""
+        if position != 0:
+            return None
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            version = db.execute('SELECT step FROM versions WHERE dataset=? AND position=0', (identifier,)).fetchone()
+            source = json.loads(version['step']).get('source') if version is not None else None
+            return source if isinstance(source, dict) else None
 
     def pipeline_output(self, identifier, task_id):
         """Return the immutable dataset version produced by one pipeline task."""
@@ -659,6 +681,44 @@ class Workspace:
             }
             return frames, versions
 
+    def comparison_history_inputs(self, identifier, revision, position, *, new_position=None, max_input_bytes, check_cancel):
+        """Read two saved snapshots under one current-revision guard."""
+        if type(position) is not int or position < 0 or (new_position is not None and (type(new_position) is not int or new_position < 0)):
+            raise ValueError("Choose a valid history snapshot.")
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            old = db.execute(
+                "SELECT position, path, rows, fields FROM versions WHERE dataset=? AND position=?",
+                (identifier, position),
+            ).fetchone()
+            new = current if new_position is None else db.execute(
+                "SELECT position, path, rows, fields FROM versions WHERE dataset=? AND position=?",
+                (identifier, new_position),
+            ).fetchone()
+            if old is None or new is None:
+                raise SnapshotUnavailable("The selected history snapshot is no longer available.")
+            paths = [self._existing_snapshot_path(row['path']) for row in (old, new)]
+            estimated = 0
+            frames = []
+            for row, path in zip((old, new), paths, strict=True):
+                check_cancel()
+                _verify_snapshot_metadata(path, row['rows'], row['fields'])
+                try:
+                    estimated += parquet_uncompressed_bytes(path)
+                except (OSError, pa.ArrowException) as error:
+                    raise SnapshotUnavailable() from error
+                if estimated > max_input_bytes:
+                    raise ProcessingLimit('Comparison inputs exceed the processing size limit. Use smaller datasets.')
+                frames.append(self._read_snapshot(path))
+                if sum(frame.estimated_size() for frame in frames) > max_input_bytes:
+                    raise ProcessingLimit('Comparison inputs exceed the processing size limit. Use smaller datasets.')
+            identity = {'id': current['id'], 'name': current['name'], 'alias': current['alias'], 'revision': current['revision']}
+            return frames[0], frames[1], {
+                'old': identity | {'snapshot_position': position},
+                'new': identity | {'snapshot_position': current['cursor'] if new_position is None else new_position},
+            }
+
     def rows(self, identifier, offset, limit, search, filters, sort, descending, *, fields=None, revision=None):
         with self.open_analysis_input(identifier, revision) as (source, metadata):
             return page(source, offset, limit, search, filters, sort, descending, metadata["rows"],
@@ -852,7 +912,46 @@ class Workspace:
                 steps.append(json.loads(version['step']) | {
                     'position': version['position'], 'snapshot_available': available, 'snapshot_state': state,
                 })
-            return {'position': row['cursor'], 'steps': steps}
+            return {'position': row['cursor'], 'revision': row['revision'], 'steps': steps}
+
+    def history_snapshot_schema(self, identifier, revision, position):
+        """Return one retained snapshot's fields, guarded by the current revision."""
+        if type(position) is not int or position < 0:
+            raise ValueError("Choose a valid history snapshot.")
+        with self.lock, self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            snapshot = db.execute(
+                "SELECT path, fields FROM versions WHERE dataset=? AND position=?", (identifier, position),
+            ).fetchone()
+            if snapshot is None or not self._history_snapshot_available(snapshot['path']):
+                raise SnapshotUnavailable("The selected history snapshot is no longer available.")
+            return {'revision': current['revision'], 'position': position, 'columns': json.loads(snapshot['fields'])}
+
+    def history_snapshot_row(self, identifier, revision, position, row, field_offset, field_limit):
+        """Read one bounded page of fields from a retained snapshot without changing the cursor."""
+        if type(position) is not int or position < 0 or type(row) is not int or row < 0 or type(field_offset) is not int or field_offset < 0:
+            raise ValueError("Choose a valid history snapshot and row.")
+        with self.lock, self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            snapshot = db.execute(
+                "SELECT path, rows, fields FROM versions WHERE dataset=? AND position=?", (identifier, position),
+            ).fetchone()
+            if snapshot is None:
+                raise SnapshotUnavailable("The selected history snapshot is no longer available.")
+            if row >= snapshot['rows']:
+                raise ValueError("The row index is outside the dataset.")
+            path = self._existing_snapshot_path(snapshot['path'])
+            _verify_snapshot_metadata(path, snapshot['rows'], snapshot['fields'])
+            fields = json.loads(snapshot['fields'])
+            selected = fields[field_offset:field_offset + field_limit]
+            source, _ = self._snapshot_scan(path)
+            try:
+                frame = source.select(cs.by_name(*(field['name'] for field in selected))).slice(row, 1).collect(engine='streaming')
+            except (OSError, pl.exceptions.PolarsError) as error:
+                raise SnapshotUnavailable() from error
+            return frame, len(fields)
 
     def _history_cleanup_plan(self, db, keep_undo, identifier):
         if type(keep_undo) is not int or not 0 <= keep_undo <= 1000:

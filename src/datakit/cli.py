@@ -19,8 +19,9 @@ from .analytics import iter_diff_changes
 from .analytics import profile as describe
 from .analytics import quality_issue_rows
 from .analytics import validate as check_quality
-from .api import create_app, json_data, sample
+from .api import MAX_REPORT_BYTES, MAX_REPORT_ROWS, browser_json_data, create_app, json_data, sample
 from .cleaning import transform
+from .comparison_receipt import comparison_receipt_expectations, summarize_comparison_changes, verify_comparison_export
 from .delivery import capture_input, json_digest, pipeline_identity, verify_delivery, write_delivery
 from .errors import PipelineInputError, error_code, error_message
 from .files import _format, export_file, quality_source_locations, read_file
@@ -199,12 +200,29 @@ def validate(source: Input, rules: Path | None = None, selection: str | None = N
              all_text: bool = False,
              allow_invalid: bool = False,
              reproduce_report: Annotated[bool, typer.Option(help='Reproduce a workbench quality report from its original input.')] = False,
+             verify_evidence: Annotated[bool, typer.Option(help='Verify a workbench evidence page and its original source.')] = False,
              issue: Annotated[int | None, typer.Option(min=0, help='Include up to 100 offending records for this issue ID.')] = None,
              json_text_column: Annotated[list[str] | None, typer.Option('--json-text-column')] = None,
              column_type: Annotated[list[str] | None, typer.Option("--column-type", help="Lock a field type as FIELD=TYPE; repeat as needed.")] = None):
     """Check quality, optionally exit 3 if the score is below a threshold."""
     logger.info("Validating %s", source)
     config = load_json(rules) if rules else []
+    evidence_page = None
+    evidence_offset = 0
+    if verify_evidence:
+        if not rules or not isinstance(config, dict) or not isinstance(config.get('issue'), dict) or not isinstance(config.get('evidence'), dict):
+            raise ValueError('Choose a workbench quality evidence page with --rules.')
+        evidence_page = config['evidence']
+        issue_id = config['issue'].get('id')
+        evidence_offset = evidence_page.get('offset')
+        if (evidence_page.get('scope') != 'current_page' or type(issue_id) is not int or issue_id < 0
+                or type(evidence_offset) is not int or evidence_offset < 0 or type(evidence_page.get('total')) is not int
+                or not isinstance(evidence_page.get('rows'), list) or len(evidence_page['rows']) > 100
+                or (evidence_page['total'] > 0 and evidence_offset >= evidence_page['total'])
+                or (issue is not None and issue != issue_id)):
+            raise ValueError('The quality evidence page has invalid scope, issue, or pagination.')
+        issue = issue_id
+        reproduce_report = True
     weights = config.get("weights") if isinstance(config, dict) else None
     checks = config.get('rules', []) if isinstance(config, dict) else config
     with ExitStack() as stack:
@@ -225,12 +243,22 @@ def validate(source: Input, rules: Path | None = None, selection: str | None = N
         if issue is not None:
             if issue >= len(result['issues']):
                 raise ValueError('This quality issue is no longer available; scan the dataset again')
-            evidence = quality_issue_rows(frame, checks, issue, resolved_issue=result['issues'][issue])
+            evidence = quality_issue_rows(frame, checks, issue, offset=evidence_offset, resolved_issue=result['issues'][issue])
             if reproduce_report:
                 evidence['source_locations'] = quality_source_locations(
                     copied, origin, frame, [row[0] for row in evidence['rows']], evidence['issue']['column'],
                 )
-            result['evidence'] = evidence
+            if evidence_page is not None:
+                normalized = browser_json_data(evidence)
+                located = {item['row_number'] for item in normalized['source_locations']}
+                unlocated = [row[0] for row in normalized['rows'] if row[0] not in located]
+                same_page = all(normalized[key] == evidence_page.get(key) for key in ('offset', 'total', 'columns', 'rows', 'source_locations'))
+                if (not same_page or evidence_page.get('source_sha256') != origin['sha256']
+                        or evidence_page.get('unlocated_row_numbers') != unlocated
+                        or browser_json_data(result['issues'][issue]) != config['issue']):
+                    raise ValueError('The recalculated quality evidence differs from the exported page.')
+                result['reproduction']['evidence_matched'] = True
+            result['evidence'] = browser_json_data(evidence) if evidence_page is not None else evidence
     emit(result)
     if minimum_score is not None and (result["status"] != "scored" or result["score"] < minimum_score):
         raise typer.Exit(3)
@@ -460,6 +488,82 @@ def verify_delivery_archive(
 ):
     """Check a pipeline delivery ZIP, including its output digest, rows and fields."""
     emit(verify_delivery(archive, expected_sha256=expected_sha256))
+
+
+@app.command('verify-comparison-export')
+@action
+def verify_comparison_export_file(
+    source: Input,
+    receipt: Annotated[Path, typer.Option('--receipt', help='Comparison export receipt JSON.')],
+):
+    """Compare a JSONL file with its export receipt without changing either file."""
+    with source.open('rb') as stream:
+        result = verify_comparison_export(stream, load_json(receipt))
+    emit(result)
+    if not result['matched']:
+        raise typer.Exit(3)
+
+
+@app.command('summarize-comparison-export')
+@action
+def summarize_comparison_export_file(source: Input):
+    """Count added, removed and modified rows in a comparison JSONL file."""
+    with source.open('rb') as stream:
+        emit(summarize_comparison_changes(stream))
+
+
+@app.command('reproduce-comparison-export')
+@action
+def reproduce_comparison_export(
+    old: Input,
+    new: Input,
+    receipt: Annotated[Path, typer.Option('--receipt', help='Comparison export receipt JSON.')],
+):
+    """Reproduce an export from two original imported files and compare its digest."""
+    document = load_json(receipt)
+    expected = comparison_receipt_expectations(document)
+    inputs = document['inputs']
+    references = document['input_versions']
+    if not all(isinstance(item, dict) for item in references):
+        raise ValueError('The receipt is missing original input provenance.')
+    by_side = {item.get('side'): item for item in references}
+    if set(by_side) != {'old', 'new'} or len(by_side) != 2:
+        raise ValueError('The receipt is missing original input provenance.')
+    frames = []
+    with tempfile.TemporaryDirectory(prefix='datakit-comparison-reproduce-') as directory:
+        for side, source in (('old', old), ('new', new)):
+            reference = by_side[side]
+            origin = reference.get('import_source')
+            if type(reference.get('snapshot_position')) is not int or reference['snapshot_position'] != 0 or not isinstance(origin, dict):
+                raise ValueError('Reproduction requires two original import snapshots with recorded provenance.')
+            recorded_hash, recorded_format = origin.get('sha256'), origin.get('format')
+            if (not isinstance(recorded_hash, str) or len(recorded_hash) != 64 or
+                    any(char not in '0123456789abcdefABCDEF' for char in recorded_hash) or not isinstance(recorded_format, str)):
+                raise ValueError('The receipt is missing a valid source hash or format.')
+            kind = _format(Path(), recorded_format)
+            copied = Path(directory) / f'{side}.{kind}'
+            shutil.copyfile(source, copied)
+            with copied.open('rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != recorded_hash.lower():
+                    raise ValueError(f'The {side} source file SHA-256 does not match the receipt.')
+            import_options = {key: origin[key] for key in IMPORT_OPTION_KEYS - {'allow_invalid'} if key in origin}
+            frames.append(read_input(copied, import_options | {'allow_invalid': True}))
+        digest = hashlib.sha256()
+        size = rows = 0
+        for change in iter_diff_changes(frames[0], frames[1], inputs.get('keys'), inputs.get('numeric_tolerance', 0),
+                                        change_type=inputs.get('change_type'), filters=inputs.get('filters')):
+            encoded = (json.dumps(json_data(change), ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n').encode('utf-8')
+            rows += 1
+            size += len(encoded)
+            if rows > MAX_REPORT_ROWS or size > MAX_REPORT_BYTES:
+                raise ValueError('Reproduced comparison exceeds the export size or row limit.')
+            digest.update(encoded)
+    actual = {'sha256': digest.hexdigest(), 'bytes': size, 'rows': rows}
+    matched = actual == expected
+    emit({'matched': matched, 'receipt_engine_version': document.get('engine_version'),
+          'current_engine_version': __version__, 'expected': expected, 'actual': actual})
+    if not matched:
+        raise typer.Exit(3)
 
 
 @app.command()
