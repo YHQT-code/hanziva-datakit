@@ -2,7 +2,7 @@
 
 The public repository is [YHQT-code/hanziva-datakit](https://github.com/YHQT-code/hanziva-datakit). Use this checklist for each release:
 
-1. Update `CHANGELOG.md` and confirm `pyproject.toml` uses the intended version.
+1. Update `CHANGELOG.md` and confirm `pyproject.toml` uses the intended version. Run `uv lock` after changing it, then `uv lock --check` and `python scripts/check_release_versions.py` before committing the lockfile. The CI version check catches a mismatched editable package version; `uv lock --check` also checks the dependency lock.
 2. Push the candidate and wait for `release-ready` on the exact commit. Require that check on the release branch when the repository plan supports branch protection. The workflow can also be started through **Actions → Build and verify → Run workflow**.
 3. Download the `datakit-wheel` artifact from the successful run. The build uses the checked-out commit time for the wheel timestamps and adds a sibling `.sha256` file. Verify the downloaded directory with `python scripts/wheel_checksum.py verify dist`.
 4. Tag the verified commit. Attach the wheel and checksum from that run to the GitHub release. Include the tested Python and OS matrix and link the changelog, format compatibility, and upgrade notes.

@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check package and lockfile version
+        run: python scripts/check_release_versions.py
       - run: npm ci
         working-directory: apps/web
       - run: npm run build

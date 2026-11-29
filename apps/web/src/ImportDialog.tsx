@@ -23,6 +23,7 @@ type Draft = {version: 1; entries: Entry[]; reviewed: Record<string, string>}
 type UploadStatus = {staged: boolean; file_committed: boolean; sheets_committed: string[]; datasets: Dataset[]}
 type Props = {files: File[]; lang: Lang; onDone: (items: Dataset[]) => void; onClose: () => void}
 const DRAFT_KEY = 'datakit.import-draft'
+const SQLITE_WAL_ERROR = 'SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.'
 
 export function readImportDraft(): Draft | undefined {
   try {
@@ -103,7 +104,7 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
           tokens.current.add(upload.token)
           staged.push({upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []})
           setEntries([...staged])
-        } catch (error) { failures.push({file, error: localizeError((error as Error).message, lang)}) }
+        } catch (error) { failures.push({file, error: (error as Error).message}) }
       }
       setEntries(staged)
       setStageFailures(failures)
@@ -186,7 +187,7 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
         if (!mounted.current) { void request('/uploads/' + upload.token, undefined, 'DELETE').catch(() => {}); return }
         tokens.current.add(upload.token)
         setEntries(current => [...current, {upload, selection: upload.choices[0] ?? '', sheets: upload.format === 'xlsx' ? upload.choices : [], encoding: upload.encoding ?? '', delimiter: upload.delimiter ?? '', infer_types: true, column_types: {}, json_text_columns: []}])
-      } catch (error) { failures.push({file, error: localizeError((error as Error).message, lang)}) }
+      } catch (error) { failures.push({file, error: (error as Error).message}) }
     }
     if (!mounted.current) return
     setStageFailures(failures)
@@ -346,7 +347,14 @@ export default function ImportDialog({files, lang, onDone, onClose}: Props) {
       )} {recovery.unavailable > 0 && t('Select the original files again for unavailable items.', '请重新选择无法恢复的原文件。')}</p>}
       {(errors.length > 0 || stageFailures.length > 0) && <div role="alert">
         {errors.map(error => <div className="error-banner" key={error}>{error}</div>)}
-        {stageFailures.map(({file, error}, index) => <div className="error-banner" key={index}>{file.name} — {error}</div>)}
+        {stageFailures.map(({file, error}, index) => <div className="error-banner" key={index}>
+          <div>{file.name} — {localizeError(error, lang)}</div>
+          {(error === SQLITE_WAL_ERROR || error === localizeError(SQLITE_WAL_ERROR, 'zh')) && <div>
+            <p>{t('On the original computer, keep the database and its required WAL file together. Open a terminal and run the following command, replacing the source path with the original database path:', '在保存原始数据库的电脑上，保留数据库及其所需 WAL 文件。在终端运行以下命令，并将源路径替换成原数据库路径：')}</p>
+            <code>datakit snapshot-sqlite "path/to/source.db" --output "snapshot.sqlite"</code>
+            <p>{t('Use a new output filename. Close this dialog, then import the generated snapshot. A WAL file already lost cannot be recovered this way.', '输出文件名必须尚不存在。关闭此窗口后，导入生成的快照。已经丢失的 WAL 文件无法用此方法恢复。')}</p>
+          </div>}
+        </div>)}
       </div>}
       {stageFailures.length > 0 && <button disabled={pending || loading} onClick={() => void retryStaging()}>{t('Retry failed files', '重试失败文件')}</button>}
       {entries.length > 0 && !loading && !pending && <>

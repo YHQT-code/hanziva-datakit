@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Explain how to recover from SQLite WAL import rejection directly in the workbench, with bilingual snapshot instructions.
+- Align the locked package version with the release and check it in CI to keep locked workflows usable.
+
 ## 0.3.1 (public preview)
 
 - Reject SQLite WAL-mode files during import rather than silently omitting committed rows. Create an independent local snapshot with `datakit snapshot-sqlite` before importing.
