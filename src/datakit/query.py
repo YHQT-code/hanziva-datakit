@@ -73,7 +73,33 @@ def _parse_statement(connection, sql: str):
     return statement, required
 
 
-def _statement(connection, tables: Mapping[str, QueryTable], sql: str):
+def _submicrosecond_fields(schema):
+    """Return Arrow field paths whose SQL representation can lose nanoseconds."""
+    found = []
+
+    def visit(dtype, name):
+        if (pa.types.is_duration(dtype) and dtype.unit == 'ns') or (
+            pa.types.is_timestamp(dtype) and dtype.unit == 'ns' and dtype.tz is not None
+        ):
+            found.append(name)
+        elif pa.types.is_struct(dtype):
+            for field in dtype:
+                visit(field.type, name + '.' + field.name)
+        elif pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+            visit(dtype.value_type, name + '[]')
+        elif pa.types.is_map(dtype):
+            visit(dtype.key_type, name + '.key')
+            visit(dtype.item_type, name + '.value')
+        elif pa.types.is_dictionary(dtype):
+            visit(dtype.value_type, name)
+
+    for field in schema:
+        visit(field.type, field.name)
+    return found
+
+
+def _statement(connection, tables: Mapping[str, QueryTable], sql: str, allow_submicrosecond_loss=False,
+               exclude_submicrosecond_fields=False, excluded_fields=None):
     statement, required = _parse_statement(connection, sql)
     aliases = set()
     for alias, frame in tables.items():
@@ -84,6 +110,29 @@ def _statement(connection, tables: Mapping[str, QueryTable], sql: str):
         aliases.add(alias.lower())
         if alias.casefold() in required:
             data = frame.to_arrow() if isinstance(frame, pl.DataFrame) else _snapshot_dataset(frame)
+            affected = _submicrosecond_fields(data.schema)
+            if affected and exclude_submicrosecond_fields:
+                excluded = [field.name for field in data.schema if _submicrosecond_fields(pa.schema([field]))]
+                kept = [field for field in data.schema if field.name not in excluded]
+                if not kept:
+                    raise ValueError(f'SQL input {alias} has no fields left after excluding precision-risk fields.')
+                if isinstance(frame, pl.DataFrame):
+                    data = frame.select([field.name for field in kept]).to_arrow()
+                else:
+                    data = _SnapshotDataset(list(data.get_fragments()), pa.schema(kept, metadata=data.schema.metadata), data.format)
+                if excluded_fields is not None:
+                    excluded_fields.append({'alias': alias, 'fields': [name[:256] for name in excluded[:32]],
+                                            'omitted': max(0, len(excluded) - 32),
+                                            'names_truncated': any(len(name) > 256 for name in excluded[:32])})
+            elif affected and not allow_submicrosecond_loss:
+                examples = ', '.join(f'{alias}.{name}' for name in affected[:8])
+                if len(affected) > 8:
+                    examples += f' (+{len(affected) - 8})'
+                if len(examples) > 512:
+                    examples = examples[:509] + '...'
+                raise ValueError('SQL inputs contain nanosecond durations or timezone-aware nanosecond timestamps '
+                                 f'({examples}). SQL may lose sub-microsecond precision, including in comparisons. '
+                                 'Explicitly allow this risk before querying.')
             connection.register(alias, data)
     return statement
 
@@ -117,6 +166,8 @@ def _query_error(error, expired, timeout_seconds, cancel_event=None):
         raise InterruptedError("SQL query was cancelled by the client.") from error
     if isinstance(error, duckdb.PermissionException):
         raise ValueError("SQL can read only imported datasets. External access is disabled.") from error
+    if isinstance(error, (pl.exceptions.PolarsError, pa.ArrowException)) and 'month_day_nano_interval' in str(error):
+        raise ValueError('SQL interval results cannot be represented as a DataKit dataset. Cast them to text explicitly; SQL may already have lost sub-microsecond precision.') from error
     if isinstance(error, (duckdb.Error, pl.exceptions.PolarsError, pa.ArrowException)):
         raise ValueError(f"SQL query failed: {error}") from error
     raise error
@@ -139,7 +190,12 @@ def _watch_cancel(connection, cancel_event):
 
 
 @contextmanager
-def _running_query(tables, sql, timeout_seconds, cancel_event):
+def _running_query(tables, sql, timeout_seconds, cancel_event, allow_submicrosecond_loss=False,
+                   exclude_submicrosecond_fields=False, excluded_fields=None):
+    if type(allow_submicrosecond_loss) is not bool or type(exclude_submicrosecond_fields) is not bool:
+        raise ValueError('Choose whether to allow SQL sub-microsecond precision loss.')
+    if allow_submicrosecond_loss and exclude_submicrosecond_fields:
+        raise ValueError('Choose either excluding SQL precision-risk fields or accepting precision loss, not both.')
     with duckdb.connect(":memory:", config=_CONNECTION_CONFIG) as connection:
         timer, expired = _timer(connection, timeout_seconds)
         cancel_stopped, cancel_worker = _watch_cancel(connection, cancel_event)
@@ -152,7 +208,8 @@ def _running_query(tables, sql, timeout_seconds, cancel_event):
 
         try:
             check_limits()
-            statement = _statement(connection, tables, sql)
+            statement = _statement(connection, tables, sql, allow_submicrosecond_loss,
+                                   exclude_submicrosecond_fields, excluded_fields)
             check_limits()
             yield connection, statement, check_limits
             check_limits()
@@ -170,17 +227,22 @@ def query(
     tables: Mapping[str, QueryTable], sql: str, limit: int = 500,
     timeout_seconds: float = QUERY_TIMEOUT_SECONDS,
     cancel_event: Event | None = None,
+    allow_submicrosecond_loss: bool = False,
+    exclude_submicrosecond_fields: bool = False,
 ) -> pl.DataFrame:
     """Return at most ``limit`` rows from one time-bounded read-only query."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_QUERY_ROWS:
         raise ValueError(f"Query limit must be between 1 and {MAX_QUERY_ROWS:,} rows.")
-    with _running_query(tables, sql, timeout_seconds, cancel_event) as (connection, statement, _):
+    with _running_query(tables, sql, timeout_seconds, cancel_event, allow_submicrosecond_loss,
+                        exclude_submicrosecond_fields) as (connection, statement, _):
         return connection.sql(statement).limit(limit).pl()
 
 
 def query_preview(
     tables: Mapping[str, QueryTable], sql: str, limit: int, max_bytes: int,
     timeout_seconds: float = QUERY_TIMEOUT_SECONDS, cancel_event: Event | None = None,
+    allow_submicrosecond_loss: bool = False,
+    exclude_submicrosecond_fields: bool = False, excluded_fields=None,
 ) -> tuple[pl.DataFrame, str | None]:
     """Collect only the prefix that fits the row and Arrow data budgets."""
     if type(limit) is not int or not 1 <= limit < MAX_QUERY_ROWS:
@@ -191,7 +253,8 @@ def query_preview(
     remaining = limit
     reason = None
     with (
-        _running_query(tables, sql, timeout_seconds, cancel_event) as (connection, statement, check_limits),
+        _running_query(tables, sql, timeout_seconds, cancel_event, allow_submicrosecond_loss,
+                       exclude_submicrosecond_fields, excluded_fields) as (connection, statement, check_limits),
         connection.sql(statement).project("*").limit(limit + 1).to_arrow_reader(batch_size=64) as reader,
     ):
         for batch in reader:
@@ -222,6 +285,8 @@ def query_preview(
 
 
 def _csv_value(value):
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
     if isinstance(value, bytes):
         return base64.b64encode(value).decode("ascii")
     if isinstance(value, (dict, list, tuple)):
@@ -285,6 +350,8 @@ def export_query_csv(
     max_bytes: int = MAX_SQL_EXPORT_BYTES,
     cancel_event: Event | None = None,
     formula_safe: bool = False,
+    allow_submicrosecond_loss: bool = False,
+    exclude_submicrosecond_fields: bool = False,
 ) -> dict[str, int]:
     """Write a complete bounded SQL result to CSV using Arrow batches."""
     if type(max_rows) is not int or max_rows < 1 or type(max_bytes) is not int or max_bytes < 1:
@@ -294,7 +361,8 @@ def export_query_csv(
     created = False
     try:
         with (
-            _running_query(tables, sql, timeout_seconds, cancel_event) as (connection, statement, check_limits),
+            _running_query(tables, sql, timeout_seconds, cancel_event, allow_submicrosecond_loss,
+                           exclude_submicrosecond_fields) as (connection, statement, check_limits),
             connection.sql(statement).project('*').limit(max_rows + 1).to_arrow_reader(batch_size=8192) as reader,
         ):
             rows_written = 0

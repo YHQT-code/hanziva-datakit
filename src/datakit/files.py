@@ -10,6 +10,7 @@ import math
 import os
 import re
 import reprlib
+import shutil
 import sqlite3
 import tempfile
 import zipfile
@@ -917,8 +918,16 @@ def read_file(
             encoding, delimiter = _text_options(path, file_format, encoding, delimiter)
             locks = column_types if isinstance(column_types, dict) else {}
             with _utf8_input(path, encoding, accept_bom=True) as source:
-                header = _delimited_header(source, delimiter) if text_columns else None
-                frame = _read_delimited(source, delimiter, infer_types, text_columns, header=header)
+                # Read explicitly locked fields as source text before inference.
+                # Otherwise an oversized integer can fail parsing before a text
+                # or decimal lock has a chance to preserve or diagnose it.
+                header = _delimited_header(source, delimiter) if text_columns or locks else None
+                if locks:
+                    missing = set(locks) - set(header)
+                    if missing:
+                        raise ValueError(f"Unknown field type override(s): {', '.join(sorted(missing))}.")
+                protected = list(dict.fromkeys([*(text_columns or []), *locks]))
+                frame = _read_delimited(source, delimiter, infer_types, protected, header=header)
                 fields = [name for name, dtype in frame.schema.items()
                           if name in locks or infer_types and (dtype.is_numeric() or dtype.base_type() == pl.Datetime)]
                 if fields:
@@ -1352,6 +1361,34 @@ class _CappedWorksheetWriter(WorksheetWriter):
         pass
 
 
+class _TimestampedWorkbookZip(zipfile.ZipFile):
+    """Use a recorded UTC timestamp for every workbook archive member."""
+
+    def __init__(self, output, timestamp):
+        super().__init__(output, 'w', compression=zipfile.ZIP_DEFLATED)
+        self.member_time = timestamp.utctimetuple()[:6]
+
+    def _member(self, name):
+        info = zipfile.ZipInfo(name, self.member_time)
+        info.compress_type = self.compression
+        info.create_system = 3
+        info.external_attr = 0o600 << 16
+        return info
+
+    def writestr(self, zinfo_or_arcname, data, compress_type=None, compresslevel=None):
+        info = self._member(zinfo_or_arcname) if isinstance(zinfo_or_arcname, str) else zinfo_or_arcname
+        return super().writestr(info, data, compress_type=compress_type, compresslevel=compresslevel)
+
+    def write(self, filename, arcname=None, compress_type=None, compresslevel=None):
+        info = self._member(arcname or str(filename))
+        if compress_type is not None:
+            info.compress_type = compress_type
+        if compresslevel is not None:
+            info._compresslevel = compresslevel
+        with open(filename, 'rb') as source, self.open(info, 'w') as target:
+            shutil.copyfileobj(source, target, length=1024 * 1024)
+
+
 def _write_xlsx_rows(frame, worksheet):
     worksheet.append(_xlsx_cells(worksheet, tuple(frame.columns)))
     precise = [name for name, dtype in frame.schema.items()
@@ -1366,13 +1403,26 @@ def _write_xlsx_rows(frame, worksheet):
             worksheet.append(_xlsx_cells(worksheet, row))
 
 
-def _write_xlsx(frame, output, work_directory):
+def _write_xlsx(frame, output, work_directory, timestamp=None):
     workbook = Workbook(write_only=True, iso_dates=True)
     try:
+        if timestamp is not None:
+            workbook.properties.created = timestamp.astimezone(timezone.utc).replace(tzinfo=None)
+            workbook.properties.modified = workbook.properties.created
+
+        def write_archive():
+            archive = (_TimestampedWorkbookZip(output, timestamp) if timestamp is not None
+                       else zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED))
+            with archive:
+                ExcelWriter(workbook, archive).write_data()
+
         worksheet = workbook.create_sheet("Data")
         if not isinstance(output, BoundedOutput):
             _write_xlsx_rows(frame, worksheet)
-            workbook.save(output)
+            if timestamp is None:
+                workbook.save(output)
+            else:
+                write_archive()
             return
         with tempfile.TemporaryDirectory(prefix=".datakit-xlsx-", dir=work_directory) as working:
             xml = Path(working) / "sheet.xml"
@@ -1390,20 +1440,20 @@ def _write_xlsx(frame, output, work_directory):
                         worksheet._rows.close()
                     writer.xf.close()
             writer.out = str(xml)
-            workbook.properties.modified = datetime.now(timezone.utc).replace(tzinfo=None)
-            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                ExcelWriter(workbook, archive).write_data()
+            if timestamp is None:
+                workbook.properties.modified = datetime.now(timezone.utc).replace(tzinfo=None)
+            write_archive()
     finally:
         workbook.close()
 
 
 def _write_file(frame: pl.DataFrame, output, target: str, encoding: str, delimiter: str | None,
-                *, formula_safe: bool = False, work_directory: Path) -> None:
+                *, formula_safe: bool = False, work_directory: Path, xlsx_timestamp: datetime | None = None) -> None:
     if target == "parquet":
         frame.write_parquet(output)
         return
     if target == "xlsx":
-        _write_xlsx(frame, output, work_directory)
+        _write_xlsx(frame, output, work_directory, timestamp=xlsx_timestamp)
         return
     if target in {"json", "jsonl"}:
         text = codecs.getwriter(encoding)(output)
@@ -1466,10 +1516,14 @@ def export_file(
     allow_lossy: bool = False,
     formula_safe: bool = False,
     max_bytes: int | None = None,
+    xlsx_timestamp: datetime | None = None,
 ) -> None:
     """Publish a completed export atomically, without replacing an existing path."""
     path = Path(path)
     target = _format(path, format)
+    if xlsx_timestamp is not None and (target != 'xlsx' or not isinstance(xlsx_timestamp, datetime)
+            or xlsx_timestamp.utcoffset() is None or not 1980 <= xlsx_timestamp.astimezone(timezone.utc).year <= 2107):
+        raise ValueError('XLSX timestamp must be a timezone-aware date between 1980 and 2107.')
     if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
         raise ValueError("Export byte limit must be a nonnegative integer.")
     if type(formula_safe) is not bool:
@@ -1508,7 +1562,7 @@ def export_file(
             )
             try:
                 _write_file(frame, output, target, encoding, delimiter,
-                            formula_safe=formula_safe, work_directory=path.parent)
+                            formula_safe=formula_safe, work_directory=path.parent, xlsx_timestamp=xlsx_timestamp)
             except (OSError, pl.exceptions.PolarsError):
                 if isinstance(output, BoundedOutput) and output.exceeded:
                     raise ExportSizeLimit(output.message) from None

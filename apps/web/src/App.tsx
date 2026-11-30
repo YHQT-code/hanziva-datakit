@@ -7,13 +7,16 @@ import {
 } from 'lucide-react'
 import Browser, { typeMark, type CellReview } from './Browser'
 import CellReviewPanel from './CellReviewPanel'
+import BackupVerificationDialog from './BackupVerificationDialog'
 import DeliveryVerificationDialog from './DeliveryVerificationDialog'
 import ComparisonVerificationDialog from './ComparisonVerificationDialog'
+import ConversionVerificationDialog from './ConversionVerificationDialog'
 import HistoryCleanupDialog from './HistoryCleanupDialog'
 import ImportDialog, { readImportDraft } from './ImportDialog'
+import { browserStore, listImportSnapshots, releaseImportSession } from './importDraft'
 import InspectorFields from './InspectorFields'
 import TaskHistoryDialog from './TaskHistoryDialog'
-import Tools from './Tools'
+import Tools, { downloadPrepared, saveJSON, startPreparedDownload } from './Tools'
 import { display, request, type Dataset, type Field, type History, type Lang } from './client'
 import { wrapDialogTab } from './dialogKeyboard'
 import { localizeError } from './errors'
@@ -31,11 +34,13 @@ const tools = [
 ] as const
 type View = typeof tools[number][0]
 const NARROW_WORKSPACE = '(max-width: 740px)'
-type WorkspaceRecovery = {moved: number; failed: number; quarantined: number; partials_failed: number; directory: string | null; error: string | null}
+type WorkspaceRecovery = {moved: number; failed: number; quarantined: number; partials_failed: number; directory: string | null; error: string | null;
+  workspace_id: string; migration_occurred: boolean; pre_migration_backup: {path: string; sha256: string; bytes: number; from_schema: number; to_schema: number; available: boolean} | null}
 type StorageStatus = {
   snapshot_count: number; current_bytes: number; history_bytes: number; missing_snapshots: number
   free_bytes: number; pending_history_files: number; pending_history_bytes: number
 }
+type BackupReceipt = {filename: string; bytes: number; sha256: string; datasets: number; versions: number}
 
 function readLocal(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
@@ -81,10 +86,13 @@ export default function App() {
   const [summaryRetry, setSummaryRetry] = useState(0)
   const [inspectorRetry, setInspectorRetry] = useState(0)
   const [history, setHistory] = useState<History>()
+  const [reviewExportPosition, setReviewExportPosition] = useState<string>()
   const [inspectorError, setInspectorError] = useState('')
-  const [pendingImport, setPendingImport] = useState<{files: File[]; orderExercise: boolean} | undefined>(
+  const [pendingImport, setPendingImport] = useState<{files: File[]; orderExercise: boolean; draftId?: string} | undefined>(
     () => readImportDraft() ? {files: [], orderExercise: false} : undefined,
   )
+  const [recoverableImports, setRecoverableImports] = useState<ReturnType<typeof listImportSnapshots>>([])
+  const [workspaceContextReady, setWorkspaceContextReady] = useState(false)
   const [exerciseDataset, setExerciseDataset] = useState(() => readLocal('datakit.order-exercise'))
   const [dragging, setDragging] = useState(false)
   const [catalogMenu, setCatalogMenu] = useState(false)
@@ -92,13 +100,21 @@ export default function App() {
   const [historyCleanup, setHistoryCleanup] = useState(false)
   const [taskHistory, setTaskHistory] = useState(false)
   const [deliveryVerification, setDeliveryVerification] = useState(false)
+  const [backupVerification, setBackupVerification] = useState(false)
   const [comparisonVerification, setComparisonVerification] = useState(false)
+  const [conversionVerification, setConversionVerification] = useState(false)
   const [storage, setStorage] = useState<StorageStatus>()
   const [storageError, setStorageError] = useState('')
   const [recovery, setRecovery] = useState<WorkspaceRecovery>()
-  const [version, setVersion] = useState<string>()
+  const [versionInfo, setVersionInfo] = useState<{version: string; origin: string; distribution_version: string | null; metadata_mismatch: boolean}>()
+  const [versionWarningDismissed, setVersionWarningDismissed] = useState(false)
+  const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [working, setWorking] = useState(false)
+  const [backupWorking, setBackupWorking] = useState(false)
+  const [backupReceipt, setBackupReceipt] = useState<BackupReceipt>()
+  const backupController = useRef<AbortController | null>(null)
+  const reviewExportController = useRef<AbortController | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const restorePicker = useRef<HTMLInputElement>(null)
   const mobileMenuButton = useRef<HTMLButtonElement>(null)
@@ -141,13 +157,30 @@ export default function App() {
     finally { setBusy(false) }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => () => { backupController.current?.abort(); reviewExportController.current?.abort() }, [])
   useEffect(() => {
     const controller = new AbortController()
-    void request<WorkspaceRecovery>('/workspace/recovery', undefined, 'GET', controller.signal).then(setRecovery).catch(() => {})
-    void request<{version: string}>('/version', undefined, 'GET', controller.signal).then(result => setVersion(result.version)).catch(() => {})
+    void request<WorkspaceRecovery>('/workspace/recovery', undefined, 'GET', controller.signal).then(info => {
+      setRecovery(info)
+      const draft = readImportDraft()
+      if (draft?.workspace_id && draft.workspace_id !== info.workspace_id) {
+        if (draft.id) releaseImportSession(browserStore('sessionStorage'), draft.id)
+        setPendingImport(current => current?.files.length ? current : undefined)
+        setNotice(t('An unfinished import belongs to another workspace. Reopen that workspace to continue.', '未完成导入属于另一个工作区，请重新打开原工作区后继续。'))
+      }
+    }).catch(() => {
+      if (readImportDraft()?.workspace_id) setPendingImport(current => current?.files.length ? current : undefined)
+    }).finally(() => { if (!controller.signal.aborted) setWorkspaceContextReady(true) })
+    void request<{version: string; origin: string; distribution_version: string | null; metadata_mismatch: boolean}>('/version-details', undefined, 'GET', controller.signal).then(setVersionInfo).catch(() => {})
     return () => controller.abort()
   }, [])
   useEffect(() => {document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'; writeLocal('datakit.locale', lang)}, [lang])
+  useEffect(() => {
+    const refresh = () => setRecoverableImports(navigator.locks && recovery?.workspace_id ? listImportSnapshots(browserStore('localStorage'), recovery.workspace_id) : [])
+    refresh()
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [recovery?.workspace_id])
   useEffect(() => {document.documentElement.dataset.theme = theme; writeLocal('datakit.theme', theme)}, [theme])
   useEffect(() => { if (active) writeLocal('datakit.active', active) }, [active])
   useEffect(() => {
@@ -288,6 +321,22 @@ export default function App() {
       requestAnimationFrame(() => workspaceMain.current?.focus({preventScroll: true}))
     }
   }
+  async function exportReviewedHistory(position: number, pipelineStep?: number) {
+    if (!dataset || reviewExportController.current) return
+    const controller = new AbortController()
+    reviewExportController.current = controller
+    setReviewExportPosition(`${position}:${pipelineStep ?? 0}`)
+    try {
+      const path = `/datasets/${encodeURIComponent(dataset.id)}/history/${position}/duplicate-review/export`
+      if (await downloadPrepared(path, '/report-downloads', {revision: dataset.revision, ...(pipelineStep ? {pipeline_step: pipelineStep} : {})}, controller.signal)) {
+        setNotice(t('The duplicate decisions were sent to browser downloads.', '重复记录决定明细已交给浏览器下载。'))
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(localizeError(error instanceof Error ? error.message : String(error), lang))
+    } finally {
+      if (reviewExportController.current === controller) { reviewExportController.current = null; setReviewExportPosition(undefined) }
+    }
+  }
   function openDataRow(row: number, column: string | null, revision: number, id = dataset?.id) {
     if (!id || !datasets.some(item => item.id === id)) return
     if (id !== dataset?.id) setActive(id)
@@ -323,6 +372,7 @@ export default function App() {
       setStorage(undefined)
       void request<StorageStatus>('/workspace/storage')
         .then(setStorage).catch(error => setStorageError(localizeError(error.message, lang)))
+      void request<WorkspaceRecovery>('/workspace/recovery').then(setRecovery).catch(() => {})
     }
     setWorkspaceMenu(!workspaceMenu)
   }
@@ -354,22 +404,25 @@ export default function App() {
   async function backupWorkspace() {
     setWorkspaceMenu(false)
     setWorking(true)
+    setBackupWorking(true)
+    const controller = new AbortController()
+    backupController.current = controller
     try {
-      const response = await fetch('/api/workspace/backup')
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}))
-        throw new Error(localizeError(payload.detail || response.statusText, lang))
+      const prepared = await request<BackupReceipt & {download_token: string}>('/workspace/backups', {}, 'POST', controller.signal)
+      if (startPreparedDownload(prepared, '/workspace/backups', controller.signal)) {
+        setBackupReceipt({filename: prepared.filename, bytes: prepared.bytes, sha256: prepared.sha256,
+          datasets: prepared.datasets, versions: prepared.versions})
+        setNotice(t('The backup was sent to your browser downloads.', '备份已交给浏览器下载。'))
       }
-      const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = 'hanziva-datakit-workspace.zip'
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice(t('Workspace backup downloaded.', '工作区备份已下载。'))
-    } catch (error) { setNotice(localizeError((error as Error).message, lang)) }
-    finally { setWorking(false) }
+    } catch (error) {
+      setNotice(controller.signal.aborted
+        ? t('Cancellation requested. Backup preparation will stop at a safe point.', '已请求取消，备份将在安全位置停止。')
+        : localizeError((error as Error).message, lang))
+    } finally {
+      if (backupController.current === controller) backupController.current = null
+      setBackupWorking(false)
+      setWorking(false)
+    }
   }
   async function restoreWorkspace(file?: File) {
     if (!file) return
@@ -383,6 +436,7 @@ export default function App() {
       setActive(result.datasets[0]?.id ?? '')
       setWorkspaceEpoch(epoch => epoch + 1)
       setView('browser')
+      void request<WorkspaceRecovery>('/workspace/recovery').then(setRecovery).catch(() => {})
       setNotice(result.safety_backup_kind === 'workspace_directory'
         ? t(`Workspace restored. Previous workspace kept in ${result.safety_backup}.`, `工作区已恢复。原工作区目录已保留为 ${result.safety_backup}。`)
         : t(`Workspace restored. Safety backup: ${result.safety_backup}`, `工作区已恢复。恢复前备份：${result.safety_backup}`))
@@ -513,9 +567,19 @@ export default function App() {
         <button className="icon-button" aria-label={t('Switch color theme', '切换主题')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}</button>
         <div className="menu-anchor"><button ref={workspaceMenuButton} className="icon-button" aria-label={t('Workspace backup and restore', '工作区备份与恢复')} aria-expanded={workspaceMenu} disabled={working} onClick={toggleWorkspaceMenu}><Database size={16}/></button>
           {workspaceMenu && <div className="mini-menu workspace-menu"><button disabled={working} onClick={() => void backupWorkspace()}><Download size={14}/>{t('Download workspace backup', '下载工作区备份')}</button><button disabled={working} onClick={chooseWorkspaceRestore}><Upload size={14}/>{t('Restore from backup', '从备份恢复')}</button>
+            {recoverableImports.length > 0 && <div className="workspace-recovery-note"><strong>{t('Unfinished imports in this browser', '此浏览器中的未完成导入')}</strong>
+              <p>{t('Only continue in one tab. File names and parsing settings are kept in browser storage.', '请只在一个标签页中继续。文件名及解析设置保存在浏览器存储中。')}</p>
+              {recoverableImports.map(item => <button key={item.id} disabled={working || !!pendingImport} onClick={() => {setWorkspaceMenu(false); setPendingImport({files: [], orderExercise: false, draftId: item.id})}}>{t('Continue', '继续')} · {item.names.slice(0, 2).join('、') || t('Import', '导入')}{item.names.length > 2 && ` +${item.names.length - 2}`}</button>)}
+            </div>}
             <button onClick={() => {setWorkspaceMenu(false); setTaskHistory(true)}}><HistoryIcon size={14}/>{t('Workspace task history', '工作区任务历史')}</button>
+            <button onClick={() => {setWorkspaceMenu(false); setBackupVerification(true)}}><ShieldCheck size={14}/>{t('Verify workspace backup', '核验工作区备份')}</button>
+            {backupReceipt && <div className="workspace-recovery-note"><strong>{t('Last prepared backup', '最近一次准备的备份')}</strong>
+              <p>{backupReceipt.filename} · {backupReceipt.bytes.toLocaleString()} B</p><code>{backupReceipt.sha256}</code>
+              <p>{t('Confirm the download in your browser.', '请在浏览器中确认下载完成。')}</p>
+              <button onClick={() => saveJSON(backupReceipt, `${backupReceipt.filename}.receipt.json`)}>{t('Save backup receipt', '保存备份回执')}</button></div>}
             <button onClick={event => openDeliveryVerification(event.currentTarget)}><ShieldCheck size={14}/>{t('Verify delivery ZIP', '核验交付 ZIP')}</button>
             <button onClick={() => {setWorkspaceMenu(false); setComparisonVerification(true)}}><ShieldCheck size={14}/>{t('Verify or count comparison export', '核验或统计对比导出')}</button>
+            <button onClick={() => {setWorkspaceMenu(false); setConversionVerification(true)}}><ShieldCheck size={14}/>{t('Verify converted files', '核验转换文件')}</button>
             <button disabled={working || (!datasets.length && !storage?.pending_history_files)} onClick={() => {setWorkspaceMenu(false); setHistoryCleanup(true)}}><HistoryIcon size={14}/>{t('Clean up undo snapshots', '清理撤销快照')}</button>
             {storage && <div className="workspace-recovery-note"><strong>{t('Storage', '存储')}</strong><p>{t('Current snapshots', '当前快照')}：{sizeLabel(storage.current_bytes)}<br />{t('Other history snapshots', '其他历史快照')}：{sizeLabel(storage.history_bytes)}<br />{t('Free disk space', '磁盘可用空间')}：{sizeLabel(storage.free_bytes)}<br />{t('Snapshot count', '快照数量')}：{storage.snapshot_count}</p>{storage.missing_snapshots > 0 && <p role="alert">{t(`${storage.missing_snapshots} referenced snapshots are missing or inaccessible.`, `${storage.missing_snapshots} 个已引用快照缺失或无法访问。`)}</p>}<p>{t('Editing after undo removes the redo branch. Removing a dataset removes its snapshots.', '撤销后再编辑会删除重做分支；移除数据集会删除其快照。')}</p></div>}
             {storage && storage.pending_history_files > 0 && <p className="workspace-recovery-note" role="status">
@@ -523,6 +587,11 @@ export default function App() {
                  `有 ${storage.pending_history_files} 个已确认的快照待清理，占用 ${sizeLabel(storage.pending_history_bytes)}。`)}
             </p>}
             {storageError && <p className="workspace-recovery-note" role="alert">{storageError}</p>}
+            {recovery?.pre_migration_backup && <div className="workspace-recovery-note"><strong>{t('Pre-upgrade backup', '升级前备份')}</strong>
+              <code>{recovery.pre_migration_backup.path}</code><p>SHA-256</p><code>{recovery.pre_migration_backup.sha256}</code>
+              {!recovery.pre_migration_backup.available && <p role="status">{t('The recorded file is unavailable at this location. Reconnect its disk or locate your copy.', '记录位置当前没有可用文件，请重新连接磁盘或找到备份副本。')}</p>}
+              {recovery.pre_migration_backup.available && <p>{t('The file exists at this location; verify it before use.', '该位置存在文件，使用前请核验。')}</p>}
+              <p>{t('Keep this backup for rollback; later changes are not included.', '请保留备份用于回退，其中不包含升级后的更改。')}</p></div>}
             {recovery && (recovery.quarantined > 0 || recovery.failed > 0 || recovery.partials_failed > 0 || recovery.error) &&
               <div className="workspace-recovery-note" role="status">
                 <strong>{t('Workspace recovery', '工作区恢复')}</strong>
@@ -552,6 +621,14 @@ export default function App() {
       </dialog>}
 
       <main ref={workspaceMain} id="main-workspace" tabIndex={-1} className={'workspace' + (view === 'browser' && dataset ? ' is-browser' : '')}>
+        {recovery?.migration_occurred && recovery.pre_migration_backup && !migrationNoticeDismissed && <div className="error-banner version-warning" role="status">
+          <span>{t('The workspace was upgraded after creating a verified backup. Its location is shown in the workspace menu.', '工作区升级前已创建并核对备份，可在工作区菜单查看位置。')}</span>
+          <button className="bare" onClick={() => setMigrationNoticeDismissed(true)}>{t('Dismiss', '关闭提示')}</button>
+        </div>}
+        {versionInfo?.metadata_mismatch && !versionWarningDismissed && <div className="error-banner version-warning" role="status">
+          <span>{t(`Running source version ${versionInfo.version}; installed package metadata is ${versionInfo.distribution_version ?? 'missing'}. Refresh the editable installation before a release build.`, `当前运行源码版本 ${versionInfo.version}；已安装的包元数据为 ${versionInfo.distribution_version ?? '缺失'}。发行构建前请更新可编辑安装。`)}</span>
+          <button className="bare" onClick={() => setVersionWarningDismissed(true)}>{t('Dismiss', '关闭提示')}</button>
+        </div>}
         {busy ? <div className="workspace-empty"><LoaderCircle className="spin" size={28}/><p>{t('Opening workspace…', '正在打开工作区…')}</p></div>
         : problem ? <div className="workspace-empty"><h1>{t('Workspace unavailable', '工作区暂不可用')}</h1><p>{problem}</p><button onClick={() => void refresh()}>{t('Try again', '重试')}</button></div>
         : !dataset ? <div className="workspace-empty"><div className="empty-icon"><CloudUpload size={27}/></div>
@@ -639,7 +716,24 @@ export default function App() {
           </div>}
         </> : <div className="inspector-history">{history?.steps.map(step => <div className="history-item" key={step.position}>
           <span className={'history-dot' + (step.position === history.position ? ' active' : '')}/>
-          <div><strong>{step.op === 'import' ? t('Imported dataset', '已导入数据集') : step.op.replaceAll('_', ' ')}</strong>{step.column && <small>{step.column}</small>}
+          <div><strong>{step.sql_query ? t('Saved SQL result', '已保存的 SQL 结果') : step.op === 'import' ? t('Imported dataset', '已导入数据集') : step.op.replaceAll('_', ' ')}</strong>{step.column && <small>{step.column}</small>}
+            {step.op === 'deduplicate' && ['reviewed', 'reviewed_occurrence'].includes(step.method ?? '') && <>
+              <p className="tool-caption">{t('Rebuild the decision report from the retained input snapshot. It may contain sensitive data.', '从保留的操作前快照重新生成决定明细；明细可能包含敏感数据。')}</p>
+              <button disabled={reviewExportPosition !== undefined} onClick={() => void exportReviewedHistory(step.position)}>{reviewExportPosition === `${step.position}:0` ? t('Preparing…', '正在准备…') : t('Download duplicate decisions', '下载重复记录决定')}</button>
+            </>}
+            {step.op === 'pipeline' && step.steps?.map((item, index) => {
+              if (!item || typeof item !== 'object' || !('op' in item) || item.op !== 'deduplicate' || !('method' in item) || !['reviewed', 'reviewed_occurrence'].includes(String(item.method))) return null
+              const number = index + 1
+              return <div key={number}><p className="tool-caption">{t(`Pipeline step ${number}: rebuild decisions from retained inputs. The report may contain sensitive data.`, `流水线第 ${number} 步：从保留的输入重建决定明细，明细可能包含敏感数据。`)}</p>
+                <button disabled={reviewExportPosition !== undefined} onClick={() => void exportReviewedHistory(step.position, number)}>{reviewExportPosition === `${step.position}:${number}` ? t('Preparing…', '正在准备…') : t('Download duplicate decisions', '下载重复记录决定')}</button></div>
+            })}
+            {step.sql_query && <details><summary>{t('SQL inputs and precision', 'SQL 输入与精度')}</summary>
+              <p>{t('The query text is not stored here; its SHA-256 cannot reproduce the query or authenticate its author.', '此处不保存 SQL 文本；其 SHA-256 不能用于复现查询或证明作者身份。')}</p>
+              <code style={{overflowWrap: 'anywhere'}}>{step.sql_query.query_sha256}</code>
+              <ul>{step.sql_query.inputs.map(input => <li key={input.id}>{input.name} · {input.alias} · {t('Revision', '版本')} {input.revision}</li>)}</ul>
+              {step.sql_query.allow_submicrosecond_loss && <p>{t('Potential SQL sub-microsecond precision loss was accepted.', '已接受 SQL 可能发生的微秒以下精度损失。')}</p>}
+              {step.sql_query.excluded_fields.map(entry => <p key={entry.alias}>{t('Excluded SQL fields', 'SQL 排除字段')} · {entry.alias} · {entry.fields.join('、')}{entry.omitted > 0 && ` · ${t(`${entry.omitted} more`, `另有 ${entry.omitted} 项`)}`}{entry.names_truncated && ` · ${t('Some names shortened', '部分名称已截短')}`}</p>)}
+            </details>}
             {step.source && <details><summary>{t('Import source and settings', '导入来源与设置')}</summary><dl>
               <div><dt>{t('Source file', '来源文件')}</dt><dd>{step.source.name}</dd></div>
               <div><dt>{t('Format', '格式')}</dt><dd>{step.source.format}</dd></div>
@@ -650,6 +744,21 @@ export default function App() {
               {step.source.column_types && Object.keys(step.source.column_types).length > 0 && <div><dt>{t('Field type locks', '字段类型锁定')}</dt><dd>{JSON.stringify(step.source.column_types)}</dd></div>}
               {step.source.text_columns && step.source.text_columns.length > 0 && <div><dt>{t('Text fields', '文本字段')}</dt><dd>{step.source.text_columns.join(', ')}</dd></div>}
               {step.source.json_text_columns && step.source.json_text_columns.length > 0 && <div><dt>{t('JSON literal text fields', 'JSON 字面量文本字段')}</dt><dd>{step.source.json_text_columns.join(', ')}</dd></div>}
+              {(step.source.formula_cache_accepted || step.source.xlsx_errors_accepted || step.source.invalid_values_accepted || step.source.representation_changes_accepted) && <div><dt>{t('Accepted at import', '导入时已接受')}</dt><dd>{[
+                step.source.formula_cache_accepted && t('Formula caches', '公式缓存'),
+                step.source.xlsx_errors_accepted && t('Excel error cells', 'Excel 错误单元格'),
+                step.source.invalid_values_accepted && t('Conversion failures as null', '转换失败值变为空值'),
+                step.source.representation_changes_accepted && t('Value or representation changes', '值或表示形式的变化'),
+              ].filter(Boolean).join(' · ')}</dd></div>}
+              {step.source.accepted_import_findings && <div><dt>{t('Affected fields', '受影响字段')}</dt><dd>
+                <ul>{step.source.accepted_import_findings.items.map((finding, index) => <li key={index}>{finding.column} · {({
+                  invalid_conversion: t('Conversion failures', '转换失败'), numeric_representation: t('Numeric value or spelling changed', '数值或写法发生变化'),
+                  json_representation: t('JSON value or structure changed', 'JSON 值或结构发生变化'), xlsx_formula_cache: t('Formula caches', '公式缓存'),
+                  xlsx_error_cell: t('Excel error cells', 'Excel 错误单元格'),
+                } as Record<string, string>)[finding.kind] || finding.kind} · {finding.count.toLocaleString()}{finding.missing_cache_count ? ` · ${t('Missing caches', '缺失缓存')} ${finding.missing_cache_count.toLocaleString()}` : ''}</li>)}</ul>
+                {step.source.accepted_import_findings.omitted > 0 && <p>{t(`${step.source.accepted_import_findings.omitted} field findings omitted from this summary.`, `此摘要省略了 ${step.source.accepted_import_findings.omitted} 条字段记录。`)}</p>}
+              </dd></div>}
+              {!step.source.accepted_import_findings && (step.source.formula_cache_accepted || step.source.xlsx_errors_accepted || step.source.invalid_values_accepted || step.source.representation_changes_accepted) && <div><dt>{t('Affected fields', '受影响字段')}</dt><dd>{t('Details were not recorded for this import.', '此次导入未记录字段明细。')}</dd></div>}
               <div><dt>{t('Imported at', '导入时间')}</dt><dd>{step.source.imported_at}</dd></div>
               <div><dt>SHA-256</dt><dd style={{overflowWrap: 'anywhere'}}>{step.source.sha256}</dd></div>
             </dl></details>}
@@ -664,11 +773,11 @@ export default function App() {
       <span className="footer-summary"><Database size={13}/>{datasets.length} {t(datasets.length === 1 ? 'dataset' : 'datasets', '个数据集')}{dataset && ' / ' + dataset.rows.toLocaleString() + t(' rows', ' 行')}</span>
       <div className="footer-details">
         <a href="/third-party-notices.txt" target="_blank" rel="noreferrer">{t('Third-party licenses', '第三方许可')}</a>
-        {version && <span className="version">v{version}</span>}
+        {versionInfo && <span className="version">v{versionInfo.version}{versionInfo.origin === 'checkout' && ` · ${t('source', '源码')}`}</span>}
       </div>
     </footer>
     {dragging && <div className="drop-overlay"><CloudUpload size={38}/><strong>{t('Drop files to import', '松开以导入文件')}</strong></div>}
-    {pendingImport && <ImportDialog {...pendingImport} lang={lang} onDone={imported} onClose={() => setPendingImport(undefined)}/>}
+    {pendingImport && workspaceContextReady && <ImportDialog {...pendingImport} workspaceId={recovery?.workspace_id} lang={lang} onDone={imported} onClose={() => {setPendingImport(undefined); setRecoverableImports(navigator.locks && recovery?.workspace_id ? listImportSnapshots(browserStore('localStorage'), recovery.workspace_id) : [])}}/>}
     {historyCleanup && <HistoryCleanupDialog datasets={datasets} selected={dataset?.id} pendingFiles={storage?.pending_history_files ?? 0}
       lang={lang} onClose={closeHistoryCleanup} onCleaned={historyCleaned} />}
     {taskHistory && <TaskHistoryDialog lang={lang} onClose={() => {
@@ -676,10 +785,20 @@ export default function App() {
       requestAnimationFrame(() => workspaceMenuButton.current?.focus())
     }} />}
     {deliveryVerification && <DeliveryVerificationDialog lang={lang} onClose={closeDeliveryVerification} />}
+    {backupVerification && <BackupVerificationDialog lang={lang} onClose={() => {
+      setBackupVerification(false)
+      requestAnimationFrame(() => workspaceMenuButton.current?.focus())
+    }} />}
+    {conversionVerification && <ConversionVerificationDialog lang={lang} onClose={() => {
+      setConversionVerification(false)
+      requestAnimationFrame(() => workspaceMenuButton.current?.focus())
+    }} />}
     {comparisonVerification && <ComparisonVerificationDialog lang={lang} onClose={() => {
       setComparisonVerification(false)
       requestAnimationFrame(() => workspaceMenuButton.current?.focus())
     }} />}
+    {backupWorking && <div className="toast backup-progress" role="status"><span>{t('Preparing workspace backup…', '正在准备工作区备份…')}</span>
+      <button type="button" onClick={() => backupController.current?.abort()}>{t('Cancel', '取消')}</button></div>}
     <div className="visually-hidden" role="status" aria-atomic="true">{notice}</div>
     {notice && <div className="toast">{notice}<button className="bare" onClick={() => setNotice('')} aria-label={t('Dismiss', '关闭提示')}><X size={15}/></button></div>}
     {confirmDelete && <dialog ref={deleteDialog} className="dialog edit-dialog" aria-labelledby={deleteTitle} onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); if (!working) closeDelete()}}>

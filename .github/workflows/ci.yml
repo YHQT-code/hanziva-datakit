@@ -52,6 +52,8 @@ jobs:
         run: python scripts/check_release_versions.py
       - run: npm ci
         working-directory: apps/web
+      - run: npm test
+        working-directory: apps/web
       - run: npm run build
         working-directory: apps/web
       - name: Build wheel from checked-out commit

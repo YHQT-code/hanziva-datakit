@@ -6,7 +6,7 @@ from .errors import PipelineInputError
 from .limits import ProcessingLimit
 
 
-def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None, cancel_event=None, check_cancel=None):
+def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None, cancel_event=None, check_cancel=None, before_step=None):
     if not isinstance(config, dict) or config.get("version", 1) != 1:
         raise ValueError("Expected a version 1 pipeline object.")
     steps = config.get("steps", [])
@@ -43,6 +43,8 @@ def run_pipeline(frame, config, resolve_dataset=None, *, progress_callback=None,
             except (OSError, ValueError, TypeError, KeyError) as error:
                 raise PipelineInputError(index, error) from error
         try:
+            if before_step is not None:
+                before_step(index, step, result, ensure_running)
             result, report = transform(result, step, other, check_cancel=ensure_running)
         except ProcessingLimit as error:
             raise ProcessingLimit(f"Step {index}: {error}") from error

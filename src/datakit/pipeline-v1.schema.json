@@ -83,7 +83,7 @@
       "allOf": [{
         "if": {
           "required": ["op", "method"],
-          "properties": { "op": { "const": "deduplicate" }, "method": { "const": "reviewed" } }
+          "properties": { "op": { "const": "deduplicate" }, "method": { "enum": ["reviewed", "reviewed_occurrence"] } }
         },
         "then": {
           "required": ["decisions"],
@@ -101,12 +101,16 @@
                 "properties": {
                   "group_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
                   "keep_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  "keep_occurrence": { "type": "integer", "minimum": 1, "description": "One-based occurrence among identical candidate records, required by reviewed_occurrence." },
                   "reason": { "type": "string", "minLength": 1, "maxLength": 1000 }
                 }
               }
             }
           }
         }
+      }, {
+        "if": { "required": ["op", "method"], "properties": { "op": { "const": "deduplicate" }, "method": { "const": "reviewed_occurrence" } } },
+        "then": { "properties": { "decisions": { "items": { "required": ["keep_occurrence"] } } } }
       }],
       "if": { "properties": { "op": { "const": "edit_by_key" } } },
       "then": {

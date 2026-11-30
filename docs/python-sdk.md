@@ -20,6 +20,10 @@ Comparison summary means use floating-point arithmetic and may round or overflow
 - `datakit.pipeline`: `run_pipeline`. Secondary-input steps use `binding` as a portable logical name; the SDK supplies `resolve_dataset(step)` to map it to a local frame. The CLI maps the same name with `--bind NAME=PATH`, while the workbench maps it to a workspace dataset alias.
 - `datakit.query`: `query` for a bounded, read-only SELECT over an explicit mapping of local aliases to Polars frames.
 
+`query` and `export_query_csv` reject referenced frames containing nanosecond durations or timezone-aware nanosecond timestamps by default, including nested fields: DuckDB can reduce these values to microseconds before comparison or calculation. The check covers a referenced frame even when the risky field is not selected. Pass `allow_submicrosecond_loss=True` only after accepting that risk; it does not restore lost precision. SQL-created values follow DuckDB's own precision rules. Direct SQL interval results currently require an explicit cast to text for DataKit to represent them.
+
+To query other fields without accepting that risk, pass `exclude_submicrosecond_fields=True`. The entire top-level field containing a risky value is removed from the SQL input schema, including from `SELECT *`; it cannot be used in SQL filters or expressions. This option and `allow_submicrosecond_loss=True` are mutually exclusive.
+
 Functions accept and return Polars `DataFrame` objects where a table is involved. Transformations return a new frame and report; they do not mutate the caller's frame. `export_file` creates a new output path and raises `FileExistsError` instead of replacing an existing file. For a portable secondary-input step, put its logical name in `binding`; the SDK resolver maps the step to a supplied local frame.
 
 `diff` and `iter_diff_changes` accept the optional keyword `change_type` (`added`, `removed` or `modified`). The report's per-type summary counts cover all changes; `changes_total` covers the selected type. The CLI exposes the same filter as `--change-type`, including for JSONL export.

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hanziva-datakit"
-version = "0.4.0"
+version = "0.5.0"
 description = "Local-first workbench for exploring, cleaning, validating, and transforming data."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,9 @@ dependencies = [
 [project.scripts]
 datakit = "datakit.cli:app"
 
+[tool.datakit]
+public-preview-version = "0.5.0"
+
 [dependency-groups]
 dev = ["httpx>=0.28,<1", "pytest>=8,<10"]
 
@@ -35,3 +38,4 @@ artifacts = ["src/datakit/web/**", "src/datakit/pipeline-v1.schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

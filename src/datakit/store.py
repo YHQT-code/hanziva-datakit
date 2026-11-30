@@ -10,6 +10,8 @@ import stat
 import shutil
 import tempfile
 import zipfile
+import zlib
+from collections import OrderedDict
 from contextlib import ExitStack, closing, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,10 +25,12 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .limits import ProcessingLimit, parquet_uncompressed_bytes
+from .locks import WorkspaceServerLock
 from .row_filters import filter_expression, text_column
 from .temporal_values import present_temporals
 
-WORKSPACE_SCHEMA_VERSION = 4
+WORKSPACE_SCHEMA_VERSION = 5
+MAX_WORKSPACE_BACKUP_BYTES = 50 * 1024 * 1024 * 1024
 _SNAPSHOT_FILENAME = re.compile(r"[0-9a-f]{32}-[0-9a-f]{32}\.parquet")
 _PARTIAL_SNAPSHOT_FILENAME = re.compile(r"\.[0-9a-f]{32}-[0-9a-f]{32}\.parquet\.partial")
 _CELL_COMPARABLE_OPERATIONS = frozenset({
@@ -39,6 +43,10 @@ class MissingDataset(ValueError):
 
 
 class StaleRevision(ValueError):
+    pass
+
+
+class BackupLimitExceeded(ValueError):
     pass
 
 
@@ -62,6 +70,26 @@ def _verify_snapshot_metadata(path, rows, fields=None):
             raise SnapshotUnavailable(f'Snapshot schema does not match the catalog: {path.name}')
 
 
+def _verify_snapshot_data(path, rows, check_cancel):
+    """Read every top-level column in bounded batches, verifying page checksums when present."""
+    try:
+        with closing(pq.ParquetFile(path, pre_buffer=False, page_checksum_verification=True)) as parquet:
+            for name in parquet.schema_arrow.names:
+                count = 0
+                check_cancel()
+                for batch in parquet.iter_batches(batch_size=1024, columns=[name], use_threads=False):
+                    check_cancel()
+                    if name not in batch.schema.names:
+                        raise SnapshotUnavailable(f'Snapshot column could not be read: {path.name}')
+                    count += batch.num_rows
+                if count != rows:
+                    raise SnapshotUnavailable(f'Snapshot row count does not match the catalog: {path.name}')
+    except (InterruptedError, TimeoutError):
+        raise
+    except (OSError, pa.ArrowException, pl.exceptions.PolarsError) as error:
+        raise SnapshotUnavailable(f'Snapshot data cannot be read: {path.name}') from error
+
+
 def _sync_directory(path):
     if os.name != 'nt':
         descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
@@ -80,6 +108,9 @@ class _SnapshotOutput:
     def __init__(self, file):
         self.file = file
         self.error = None
+        self.digest = hashlib.sha256()
+        self.hashed_bytes = 0
+        self.digest_valid = True
 
     def _perform(self, operation, *args):
         try:
@@ -89,7 +120,14 @@ class _SnapshotOutput:
             raise
 
     def write(self, data):
-        return self._perform(self.file.write, data)
+        position = self._perform(self.file.tell)
+        written = self._perform(self.file.write, data)
+        if position != self.hashed_bytes:
+            self.digest_valid = False
+        if self.digest_valid:
+            self.digest.update(data[:written])
+            self.hashed_bytes += written
+        return written
 
     def flush(self):
         return self._perform(self.file.flush)
@@ -103,8 +141,14 @@ def columns(schema):
 
 
 class Workspace:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, backup_before_migration=True, migration_backup_dir: Path | None = None):
         self.root = root
+        if migration_backup_dir is not None:
+            migration_backup_dir = Path(migration_backup_dir).expanduser().resolve()
+            if not migration_backup_dir.is_dir():
+                raise ValueError('Choose an existing directory for the pre-upgrade backup.')
+            if migration_backup_dir.is_relative_to(root.expanduser().resolve()):
+                raise ValueError('Store the pre-upgrade backup outside the workspace directory.')
         if not root.exists() and root.parent.exists():
             prefix = f".{root.name}.previous-"
             interrupted = [path for path in root.parent.iterdir() if path.name.startswith(prefix) and path.is_dir()]
@@ -117,11 +161,17 @@ class Workspace:
         root.mkdir(parents=True, exist_ok=True)
         self.lock = RLock()
         self._parquet_readers: dict[str, int] = {}
+        self._verified_snapshots: OrderedDict[str, tuple] = OrderedDict()
+        self.pre_migration_backup = None
+        self.migrated_this_run = False
+        self._backup_before_migration = backup_before_migration
+        self._migration_backup_dir = migration_backup_dir
         self.ensure_schema()
 
     def ensure_schema(self):
         self.root.mkdir(parents=True, exist_ok=True)
-        with self.db() as db:
+        with ExitStack() as migration_lock, self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > WORKSPACE_SCHEMA_VERSION:
                 raise RuntimeError(
@@ -129,9 +179,39 @@ class Workspace:
                     f"({WORKSPACE_SCHEMA_VERSION}). Upgrade DataKit before opening it."
                 )
             if version == WORKSPACE_SCHEMA_VERSION:
+                self.pre_migration_backup = self._migration_backup_from_db(db)
                 return
-            db.executescript("""
-                BEGIN IMMEDIATE;
+            tables = {row['name'] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if tables and self._backup_before_migration:
+                server_lock = WorkspaceServerLock(self.root)
+                server_lock.acquire()
+                migration_lock.callback(server_lock.release)
+                backup_dir = self._migration_backup_dir or self.root.parent.resolve()
+                backup_path = backup_dir / f'{self.root.name}-before-schema-{WORKSPACE_SCHEMA_VERSION}-{uuid4().hex[:8]}.zip'
+                checksum_path = backup_path.with_name(backup_path.name + '.sha256')
+                try:
+                    backup = self.backup(backup_path)
+                    descriptor = os.open(checksum_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    try:
+                        with os.fdopen(descriptor, 'w', encoding='utf-8', newline='\n') as checksum_file:
+                            checksum_file.write(f"{backup['sha256']}  {backup_path.name}\n")
+                            checksum_file.flush()
+                            os.fsync(checksum_file.fileno())
+                    except BaseException:
+                        with suppress(OSError):
+                            checksum_path.unlink(missing_ok=True)
+                        raise
+                    _sync_directory(backup_path.parent)
+                except (OSError, ValueError, sqlite3.Error) as error:
+                    retained = f' A completed archive remains at {backup_path}.' if backup_path.is_file() else ''
+                    raise RuntimeError(f'Workspace upgrade stopped before migration because the pre-upgrade backup failed. '
+                                       f'The workspace is unchanged. Check available space and permissions: {error}.{retained}') from error
+                self.pre_migration_backup = {'path': str(backup_path), 'sha256': backup['sha256'],
+                                             'bytes': backup['bytes'], 'from_schema': version,
+                                             'to_schema': WORKSPACE_SCHEMA_VERSION,
+                                             'created_at': datetime.now(timezone.utc).isoformat()}
+                self.migrated_this_run = True
+            schema_sql = """
                 CREATE TABLE IF NOT EXISTS datasets (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT UNIQUE NOT NULL,
                     cursor INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0
@@ -139,7 +219,7 @@ class Workspace:
                 CREATE TABLE IF NOT EXISTS versions (
                     dataset TEXT REFERENCES datasets(id) ON DELETE CASCADE,
                     position INTEGER NOT NULL, path TEXT NOT NULL, rows INTEGER NOT NULL,
-                    fields TEXT NOT NULL, step TEXT NOT NULL,
+                    fields TEXT NOT NULL, step TEXT NOT NULL, snapshot_sha256 TEXT,
                     PRIMARY KEY(dataset, position)
                 );
                 CREATE TABLE IF NOT EXISTS retired_version_steps (
@@ -172,13 +252,41 @@ class Workspace:
                     created_at REAL NOT NULL, dataset TEXT NOT NULL,
                     PRIMARY KEY(token, item)
                 );
-            """)
+                CREATE TABLE IF NOT EXISTS workspace_migration_backups (
+                    id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL,
+                    from_schema INTEGER NOT NULL, to_schema INTEGER NOT NULL, created_at TEXT NOT NULL
+                );
+            """
+            for statement in schema_sql.split(';'):
+                if statement.strip():
+                    db.execute(statement)
             task_columns = {column["name"] for column in db.execute("PRAGMA table_info(pipeline_tasks)")}
             if "kind" not in task_columns:
                 db.execute("ALTER TABLE pipeline_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'pipeline'")
             if "request_key" not in task_columns:
                 db.execute("ALTER TABLE pipeline_tasks ADD COLUMN request_key TEXT")
+            version_columns = {column["name"] for column in db.execute("PRAGMA table_info(versions)")}
+            if "snapshot_sha256" not in version_columns:
+                db.execute("ALTER TABLE versions ADD COLUMN snapshot_sha256 TEXT")
+            if self.migrated_this_run:
+                info = self.pre_migration_backup
+                db.execute('''INSERT INTO workspace_migration_backups(path,sha256,bytes,from_schema,to_schema,created_at)
+                              VALUES (?,?,?,?,?,?)''',
+                           (info['path'], info['sha256'], info['bytes'], info['from_schema'], info['to_schema'], info['created_at']))
             db.execute(f"PRAGMA user_version={WORKSPACE_SCHEMA_VERSION}")
+
+    @staticmethod
+    def _migration_backup_from_db(db):
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_migration_backups'").fetchone()
+        if not exists:
+            return None
+        row = db.execute('''SELECT path,sha256,bytes,from_schema,to_schema,created_at
+                            FROM workspace_migration_backups ORDER BY id DESC LIMIT 1''').fetchone()
+        return dict(row) if row is not None else None
+
+    def migration_backup_info(self):
+        with self.db() as db:
+            return self._migration_backup_from_db(db)
 
     def list_quality_rule_sets(self):
         with self.db() as db:
@@ -339,7 +447,7 @@ class Workspace:
 
     def _record(self, db, identifier):
         row = db.execute("""
-            SELECT d.*, v.path, v.rows, v.fields, EXISTS(
+            SELECT d.*, v.path, v.rows, v.fields, v.snapshot_sha256, EXISTS(
                 SELECT 1 FROM versions WHERE dataset=d.id AND position<d.cursor
             ) AS undo, EXISTS(
                 SELECT 1 FROM versions WHERE dataset=d.id AND position>d.cursor
@@ -380,13 +488,16 @@ class Workspace:
                     raise
                 output.flush()
                 os.fsync(output.fileno())
+                checksum = (writer.digest.hexdigest() if writer.digest_valid and writer.hashed_bytes == os.fstat(output.fileno()).st_size
+                            else self._sha256(partial))
             os.replace(partial, path)
             published = True
             _sync_directory(self.root)
-            db.execute("INSERT INTO versions VALUES (?, ?, ?, ?, ?, ?)", (
+            db.execute("INSERT INTO versions (dataset,position,path,rows,fields,step,snapshot_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)", (
                 identifier, position, name, frame.height, json.dumps(columns(frame.schema)),
-                json.dumps(step, ensure_ascii=False),
+                json.dumps(step, ensure_ascii=False), checksum,
             ))
+            self._remember_verified_snapshot(name, checksum, path.stat())
             return name
         except BaseException:
             if created:
@@ -413,7 +524,7 @@ class Workspace:
         with self.db() as db:
             db.execute("DELETE FROM import_receipts WHERE created_at<?", (before,))
 
-    def add(self, name, frame, *, provenance=None, import_receipt=None):
+    def add(self, name, frame, *, provenance=None, import_receipt=None, sql_provenance=None):
         base = re.sub(r"[^a-z0-9]+", "_", Path(name).stem.lower()).strip("_") or "dataset"
         identifier = uuid4().hex
         created = None
@@ -425,7 +536,8 @@ class Workspace:
                     alias = f"data_{base[:42]}_{suffix}"
                     suffix += 1
                 db.execute("INSERT INTO datasets(id,name,alias) VALUES (?,?,?)", (identifier, name, alias))
-                created = self._version(db, identifier, 0, frame, {"op": "import", **({"source": provenance} if provenance else {})})
+                created = self._version(db, identifier, 0, frame, {"op": "import", **({"source": provenance} if provenance else {}),
+                                                                   **({"sql_query": sql_provenance} if sql_provenance else {})})
                 if import_receipt is not None:
                     db.execute("""
                         INSERT INTO import_receipts(token,item,fingerprint,created_at,dataset) VALUES (?,?,?,?,?)
@@ -451,6 +563,42 @@ class Workspace:
             self._require_revision(row, revision)
             return row['cursor']
 
+    def snapshot_key_at_position(self, identifier, revision, position):
+        """Identify one retained snapshot without treating its position as permanent."""
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            row = db.execute('SELECT path,snapshot_sha256 FROM versions WHERE dataset=? AND position=?', (identifier, position)).fetchone()
+            if row is None:
+                raise SnapshotUnavailable('The selected history snapshot is no longer available.')
+            self._checked_snapshot_path(row)
+            return row['path']
+
+    def recorded_comparison_inputs(self, references, *, max_input_bytes, check_cancel):
+        """Read the exact two retained snapshots recorded for an export."""
+        with self.db() as db:
+            frames = []
+            estimated = 0
+            for reference in references:
+                self._record(db, reference['id'])
+                row = db.execute('SELECT path, rows, fields, snapshot_sha256 FROM versions WHERE dataset=? AND path=?',
+                                 (reference['id'], reference['snapshot_key'])).fetchone()
+                if row is None:
+                    raise SnapshotUnavailable('A recorded comparison input snapshot is no longer retained.')
+                path = self._checked_snapshot_path(row, check_cancel)
+                check_cancel()
+                _verify_snapshot_metadata(path, row['rows'], row['fields'])
+                try:
+                    estimated += parquet_uncompressed_bytes(path)
+                except (OSError, pa.ArrowException) as error:
+                    raise SnapshotUnavailable() from error
+                if estimated > max_input_bytes:
+                    raise ProcessingLimit('Comparison inputs exceed the processing size limit. Use smaller datasets.')
+                frames.append(self._read_snapshot(path))
+                if sum(frame.estimated_size() for frame in frames) > max_input_bytes:
+                    raise ProcessingLimit('Comparison inputs exceed the processing size limit. Use smaller datasets.')
+            return frames
+
     def import_source_for_snapshot(self, identifier, revision, position):
         """Return recorded provenance only for the original retained import snapshot."""
         if position != 0:
@@ -460,6 +608,18 @@ class Workspace:
             self._require_revision(current, revision)
             version = db.execute('SELECT step FROM versions WHERE dataset=? AND position=0', (identifier,)).fetchone()
             source = json.loads(version['step']).get('source') if version is not None else None
+            return source if isinstance(source, dict) else None
+
+    def import_lineage_source(self, identifier, revision):
+        """Return a direct dataset's root import metadata, including retired history."""
+        with self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            initial = db.execute("""
+                SELECT step FROM versions WHERE dataset=? AND position=0
+                UNION ALL SELECT step FROM retired_version_steps WHERE dataset=? AND position=0
+            """, (identifier, identifier)).fetchone()
+            source = json.loads(initial['step']).get('source') if initial is not None else None
             return source if isinstance(source, dict) else None
 
     def replay_history(self, identifier, revision, position=None):
@@ -493,7 +653,7 @@ class Workspace:
 
     @staticmethod
     def _pipeline_version(db, identifier, task_id):
-        for version in db.execute("SELECT position,path,rows,fields,step FROM versions WHERE dataset=?", (identifier,)):
+        for version in db.execute("SELECT position,path,rows,fields,step,snapshot_sha256 FROM versions WHERE dataset=?", (identifier,)):
             step = json.loads(version["step"])
             if step.get("task_id") == task_id:
                 result_revision = step.get("result_revision")
@@ -507,14 +667,14 @@ class Workspace:
             version, result_revision = self._pipeline_version(db, identifier, task_id)
             if result_revision != revision:
                 raise StaleRevision("The pipeline output revision does not match this receipt.")
-            return self._read_snapshot(self._existing_snapshot_path(version["path"]))
+            return self._read_snapshot(self._checked_snapshot_path(version))
 
     def frame(self, identifier, revision=None):
         with self.db() as db:
             row = self._record(db, identifier)
             if revision is not None:
                 self._require_revision(row, revision)
-            return self._read_snapshot(self._existing_snapshot_path(row["path"]))
+            return self._read_snapshot(self._checked_snapshot_path(row))
 
     def quality_input(self, identifier, revision=None):
         """Read the scanned snapshot and its import reference under the same catalog lock."""
@@ -531,7 +691,7 @@ class Workspace:
                 'dataset': {key: row[key] for key in ('id', 'name', 'revision', 'rows')},
                 'import_source': origin, 'is_import_snapshot': origin is not None and row['cursor'] == 0,
             }
-            return self._read_snapshot(self._existing_snapshot_path(row['path'])), reference
+            return self._read_snapshot(self._checked_snapshot_path(row)), reference
 
     def _snapshot_path(self, name):
         path = self.root / name
@@ -548,6 +708,51 @@ class Workspace:
         except OSError as error:
             raise SnapshotUnavailable() from error
         return path
+
+    @staticmethod
+    def _snapshot_identity(details):
+        return (details.st_dev, details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns)
+
+    def _remember_verified_snapshot(self, name, checksum, details):
+        self._verified_snapshots[name] = (checksum, self._snapshot_identity(details))
+        self._verified_snapshots.move_to_end(name)
+        while len(self._verified_snapshots) > 256:
+            self._verified_snapshots.popitem(last=False)
+
+    def _checked_snapshot_path(self, row, check_cancel=None):
+        """Verify recorded bytes once per unchanged file identity; legacy snapshots have no checksum."""
+        name, checksum = row['path'], row['snapshot_sha256']
+        path = self._existing_snapshot_path(name)
+        if checksum is None:
+            return path
+        if not isinstance(checksum, str) or not re.fullmatch(r'[a-f0-9]{64}', checksum):
+            raise SnapshotUnavailable(f'Snapshot checksum differs from its recorded version: {name}')
+        try:
+            before = path.stat()
+            identity = self._snapshot_identity(before)
+            if self._verified_snapshots.get(name) == (checksum, identity):
+                self._verified_snapshots.move_to_end(name)
+                return path
+            digest = hashlib.sha256()
+            with path.open('rb') as source:
+                if self._snapshot_identity(os.fstat(source.fileno())) != identity:
+                    raise SnapshotUnavailable(f'Snapshot changed during verification: {name}')
+                while chunk := source.read(1024 * 1024):
+                    if check_cancel is not None:
+                        check_cancel()
+                    digest.update(chunk)
+                if self._snapshot_identity(os.fstat(source.fileno())) != identity:
+                    raise SnapshotUnavailable(f'Snapshot changed during verification: {name}')
+            if self._snapshot_identity(path.stat()) != identity:
+                raise SnapshotUnavailable(f'Snapshot changed during verification: {name}')
+            if digest.hexdigest() != checksum:
+                raise SnapshotUnavailable(f'Snapshot checksum differs from its recorded version: {name}')
+            self._remember_verified_snapshot(name, checksum, before)
+            return path
+        except (InterruptedError, TimeoutError):
+            raise
+        except OSError as error:
+            raise SnapshotUnavailable() from error
 
     @staticmethod
     def _read_snapshot(path, **options):
@@ -582,11 +787,29 @@ class Workspace:
             if revision is not None:
                 self._require_revision(row, revision)
             name = row["path"]
-            path = self._existing_snapshot_path(name)
+            path = self._checked_snapshot_path(row)
             self._pin_snapshot(name)
         try:
             source, _ = self._snapshot_scan(path)
-            yield source, {"revision": row["revision"], "rows": row["rows"]}
+            yield source, {"revision": row["revision"], "rows": row["rows"], "snapshot_key": name}
+        finally:
+            self._release_snapshot(name)
+
+    @contextmanager
+    def open_recorded_analysis_input(self, identifier, snapshot_key):
+        """Pin the exact retained snapshot named by a conversion receipt."""
+        with self.db() as db:
+            self._record(db, identifier)
+            version = db.execute('SELECT path, rows, snapshot_sha256 FROM versions WHERE dataset=? AND path=?',
+                                 (identifier, snapshot_key)).fetchone()
+            if version is None:
+                raise MissingDataset('The recorded conversion input snapshot is no longer retained.')
+            name = version['path']
+            path = self._checked_snapshot_path(version)
+            self._pin_snapshot(name)
+        try:
+            source, _ = self._snapshot_scan(path)
+            yield source, {'rows': version['rows'], 'snapshot_key': name}
         finally:
             self._release_snapshot(name)
 
@@ -604,7 +827,10 @@ class Workspace:
                         row = self._record(db, source["id"])
                         self._require_revision(row, source["revision"])
                         name = row["path"]
-                        path = self._existing_snapshot_path(name)
+                        def check_cancel():
+                            if cancel_event.is_set():
+                                raise InterruptedError('SQL query was cancelled by the client.')
+                        path = self._checked_snapshot_path(row, check_cancel)
                         try:
                             tables[row["alias"]] = files.enter_context(pa.OSFile(str(path), "r"))
                         except (OSError, pa.ArrowException) as error:
@@ -620,7 +846,7 @@ class Workspace:
         with self.db() as db:
             row = self._record(db, identifier)
             self._require_revision(row, revision)
-            path = self._existing_snapshot_path(row['path'])
+            path = self._checked_snapshot_path(row)
             try:
                 with closing(pq.ParquetFile(path)) as parquet:
                     metadata = parquet.metadata
@@ -667,7 +893,7 @@ class Workspace:
                     self._require_revision(rows[item], expected)
             frames = {}
             if load_frames:
-                paths = {item: self._existing_snapshot_path(row["path"]) for item, row in rows.items()}
+                paths = {item: self._checked_snapshot_path(row, check_cancel) for item, row in rows.items()}
                 if max_input_bytes is not None:
                     estimated = 0
                     for path in paths.values():
@@ -703,16 +929,16 @@ class Workspace:
             current = self._record(db, identifier)
             self._require_revision(current, revision)
             old = db.execute(
-                "SELECT position, path, rows, fields FROM versions WHERE dataset=? AND position=?",
+                "SELECT position, path, rows, fields, snapshot_sha256 FROM versions WHERE dataset=? AND position=?",
                 (identifier, position),
             ).fetchone()
             new = current if new_position is None else db.execute(
-                "SELECT position, path, rows, fields FROM versions WHERE dataset=? AND position=?",
+                "SELECT position, path, rows, fields, snapshot_sha256 FROM versions WHERE dataset=? AND position=?",
                 (identifier, new_position),
             ).fetchone()
             if old is None or new is None:
                 raise SnapshotUnavailable("The selected history snapshot is no longer available.")
-            paths = [self._existing_snapshot_path(row['path']) for row in (old, new)]
+            paths = [self._checked_snapshot_path(row, check_cancel) for row in (old, new)]
             estimated = 0
             frames = []
             for row, path in zip((old, new), paths, strict=True):
@@ -771,14 +997,14 @@ class Workspace:
             steps = step["steps"] if step["op"] == "pipeline" else [step]
             if any(item["op"] not in _CELL_COMPARABLE_OPERATIONS for item in steps):
                 return "unaligned", None
-            previous = db.execute("SELECT path, rows FROM versions WHERE dataset=? AND position=?",
+            previous = db.execute("SELECT path, rows, snapshot_sha256 FROM versions WHERE dataset=? AND position=?",
                                   (identifier, current["cursor"] - 1)).fetchone()
             if previous is None:
                 return "unavailable", None
             if previous["rows"] != current["rows"]:
                 return "unaligned", None
             try:
-                source, schema = self._snapshot_scan(self._existing_snapshot_path(previous["path"]))
+                source, schema = self._snapshot_scan(self._checked_snapshot_path(previous))
                 if field not in schema:
                     return "unaligned", None
                 value = source.select(cs.by_name(field)).slice(index, 1).collect(engine="streaming").get_column(field)
@@ -901,13 +1127,13 @@ class Workspace:
             self._require_revision(row, revision)
             operator, order = ('<', 'DESC') if direction < 0 else ('>', 'ASC')
             versions = db.execute(f"""
-                SELECT position, path, rows, fields FROM versions WHERE dataset=? AND position{operator}?
+                SELECT position, path, rows, fields, snapshot_sha256 FROM versions WHERE dataset=? AND position{operator}?
                 ORDER BY position {order}
             """, (identifier, row['cursor']))
             skipped = 0
             for version in versions:
                 try:
-                    path = self._existing_snapshot_path(version['path'])
+                    path = self._checked_snapshot_path(version)
                     _verify_snapshot_metadata(path, version['rows'], version['fields'])
                 except ValueError:
                     skipped += 1
@@ -955,6 +1181,97 @@ class Workspace:
                 })
             return {'position': row['cursor'], 'revision': row['revision'], 'steps': steps}
 
+    def reviewed_history_input(self, identifier, revision, position, *, max_input_bytes, check_cancel):
+        """Freeze a direct reviewed-deduplication step and its retained input snapshot."""
+        if type(position) is not int or position < 1:
+            raise ValueError('Choose a valid reviewed cleaning history step.')
+        with self.lock, self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            entry = db.execute('''
+                SELECT step FROM versions WHERE dataset=? AND position=?
+                UNION ALL SELECT step FROM retired_version_steps WHERE dataset=? AND position=?
+            ''', (identifier, position, identifier, position)).fetchone()
+            if entry is None:
+                raise MissingDataset('The selected cleaning history step is no longer available.')
+            step = json.loads(entry['step'])
+            if step.get('op') != 'deduplicate' or step.get('method') not in {'reviewed', 'reviewed_occurrence'}:
+                raise ValueError('Choose a reviewed duplicate cleaning history step.')
+            source = db.execute('SELECT path, rows, fields, snapshot_sha256 FROM versions WHERE dataset=? AND position=?',
+                                (identifier, position - 1)).fetchone()
+            if source is None:
+                raise SnapshotUnavailable('The input snapshot for this reviewed cleaning step is no longer retained.')
+            path = self._checked_snapshot_path(source, check_cancel)
+            check_cancel()
+            _verify_snapshot_metadata(path, source['rows'], source['fields'])
+            try:
+                size = parquet_uncompressed_bytes(path)
+            except (OSError, pa.ArrowException) as error:
+                raise SnapshotUnavailable() from error
+            if size > max_input_bytes:
+                raise ProcessingLimit('Duplicate review exceeds the processing size limit. Use a smaller input.')
+            frame = self._read_snapshot(path)
+            if frame.estimated_size() > max_input_bytes:
+                raise ProcessingLimit('Duplicate review exceeds the processing size limit. Use a smaller input.')
+            return frame, step, {'id': current['id'], 'name': current['name'], 'current_revision': current['revision'],
+                                 'input_snapshot_position': position - 1, 'decision_snapshot_position': position,
+                                 'input_snapshot_sha256': source['snapshot_sha256']}
+
+    def pipeline_review_history_inputs(self, identifier, revision, position, step_index, *, max_input_bytes, check_cancel):
+        """Freeze the original pipeline input and referenced secondary snapshots for one review."""
+        if type(position) is not int or position < 1 or type(step_index) is not int or step_index < 1:
+            raise ValueError('Choose a valid reviewed pipeline history step.')
+        with self.lock, self.db() as db:
+            current = self._record(db, identifier)
+            self._require_revision(current, revision)
+            entry = db.execute('''SELECT step FROM versions WHERE dataset=? AND position=?
+                UNION ALL SELECT step FROM retired_version_steps WHERE dataset=? AND position=?''',
+                (identifier, position, identifier, position)).fetchone()
+            if entry is None:
+                raise MissingDataset('The selected cleaning history step is no longer available.')
+            pipeline = json.loads(entry['step'])
+            steps = pipeline.get('steps')
+            if pipeline.get('op') != 'pipeline' or not isinstance(steps, list) or step_index > len(steps):
+                raise ValueError('Choose a valid reviewed pipeline history step.')
+            selected = steps[step_index - 1]
+            if not isinstance(selected, dict) or selected.get('op') != 'deduplicate' or selected.get('method') not in {'reviewed', 'reviewed_occurrence'}:
+                raise ValueError('Choose a reviewed duplicate cleaning history step.')
+            replay = pipeline.get('_replay')
+            replay = replay if isinstance(replay, dict) else {}
+            reports = replay.get('review_reports')
+            report = reports.get(str(step_index)) if isinstance(reports, dict) else None
+            bindings = replay.get('snapshot_bindings')
+            if (not isinstance(report, dict) or not isinstance(report.get('sha256'), str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', report['sha256'])
+                    or type(report.get('rows')) is not int or report['rows'] < 0 or not isinstance(bindings, dict)):
+                raise ValueError('This pipeline did not record the information needed to recover duplicate decisions.')
+            source = db.execute('SELECT path, snapshot_sha256 FROM versions WHERE dataset=? AND position=?',
+                                (identifier, position - 1)).fetchone()
+            if source is None or bindings.get(identifier) != source['path']:
+                raise SnapshotUnavailable('A recorded pipeline input snapshot is no longer retained.')
+            references = [{'id': identifier, 'snapshot_key': source['path']}]
+            for item in steps[:step_index - 1]:
+                if not isinstance(item, dict):
+                    raise ValueError('This pipeline did not record the information needed to recover duplicate decisions.')
+                if item.get('op') not in {'join', 'append'}:
+                    continue
+                key = item.get('other_id') or item.get('other')
+                if not isinstance(key, str) or not isinstance(bindings.get(key), str):
+                    raise ValueError('This pipeline did not record the information needed to recover duplicate decisions.')
+                if key != identifier and all(ref['id'] != key for ref in references):
+                    references.append({'id': key, 'snapshot_key': bindings[key]})
+            try:
+                frames = self.recorded_comparison_inputs(references, max_input_bytes=max_input_bytes, check_cancel=check_cancel)
+            except (MissingDataset, SnapshotUnavailable) as error:
+                raise SnapshotUnavailable('A recorded pipeline input snapshot is no longer retained.') from error
+            source_info = {'id': current['id'], 'name': current['name'], 'current_revision': current['revision'],
+                           'input_snapshot_position': position - 1, 'decision_snapshot_position': position,
+                           'input_snapshot_sha256': source['snapshot_sha256'], 'pipeline_step': step_index}
+            inputs = replay.get('snapshot_inputs')
+            if isinstance(inputs, dict):
+                source_info['pipeline_inputs'] = [inputs[ref['id']] for ref in references if isinstance(inputs.get(ref['id']), dict)]
+            return {reference['id']: frame for reference, frame in zip(references, frames, strict=True)}, steps, report, source_info
+
     def history_snapshot_schema(self, identifier, revision, position):
         """Return one retained snapshot's fields, guarded by the current revision."""
         if type(position) is not int or position < 0:
@@ -977,13 +1294,13 @@ class Workspace:
             current = self._record(db, identifier)
             self._require_revision(current, revision)
             snapshot = db.execute(
-                "SELECT path, rows, fields FROM versions WHERE dataset=? AND position=?", (identifier, position),
+                "SELECT path, rows, fields, snapshot_sha256 FROM versions WHERE dataset=? AND position=?", (identifier, position),
             ).fetchone()
             if snapshot is None:
                 raise SnapshotUnavailable("The selected history snapshot is no longer available.")
             if row >= snapshot['rows']:
                 raise ValueError("The row index is outside the dataset.")
-            path = self._existing_snapshot_path(snapshot['path'])
+            path = self._checked_snapshot_path(snapshot)
             _verify_snapshot_metadata(path, snapshot['rows'], snapshot['fields'])
             fields = json.loads(snapshot['fields'])
             selected = fields[field_offset:field_offset + field_limit]
@@ -1034,10 +1351,110 @@ class Workspace:
             versions.append((dataset["id"], dataset["revision"], dataset["cursor"], fingerprint))
         return summary, candidates, versions
 
+    def _cleanup_task_impact(self, db, candidates):
+        """Identify completed tasks whose recoverable snapshots are in the plan."""
+        paths = {path for _, _, path, _, _ in candidates}
+        if not paths:
+            return []
+        pipeline_ids = set()
+        for dataset, position, _, _, _ in candidates:
+            row = db.execute('SELECT step FROM versions WHERE dataset=? AND position=?', (dataset, position)).fetchone()
+            try:
+                step = json.loads(row['step'])
+            except (TypeError, ValueError, KeyError) as error:
+                raise ValueError('A snapshot operation record is unreadable; history cleanup was not performed.') from error
+            if isinstance(step, dict) and isinstance(step.get('task_id'), str):
+                pipeline_ids.add(step['task_id'])
+        impacted = []
+        for task in db.execute("SELECT id,kind,result FROM pipeline_tasks WHERE state='succeeded' AND kind IN ('pipeline','conversion','comparison_export')"):
+            try:
+                result = json.loads(task['result']) if task['result'] else {}
+                if not isinstance(result, dict):
+                    raise ValueError('Invalid task result')
+                if task['kind'] == 'pipeline':
+                    affected = task['id'] in pipeline_ids and 'delivery_context' in result
+                elif task['kind'] == 'conversion':
+                    manifest = (result.get('conversion_receipt') or {}).get('manifest') or {}
+                    keys = manifest.get('snapshot_keys') or {}
+                    if not isinstance(keys, dict):
+                        raise ValueError('Invalid snapshot references')
+                    affected = bool(paths.intersection(keys.values()))
+                else:
+                    keys = result.get('comparison_snapshot_keys') or []
+                    if not isinstance(keys, list) or any(not isinstance(item, dict) for item in keys):
+                        raise ValueError('Invalid snapshot references')
+                    affected = any(item.get('snapshot_key') in paths for item in keys)
+            except (TypeError, ValueError, AttributeError) as error:
+                raise ValueError('A task recovery record is unreadable; history cleanup was not performed.') from error
+            if affected:
+                impacted.append({'id': task['id'], 'kind': task['kind']})
+        return sorted(impacted, key=lambda item: (item['kind'], item['id']))
+
+    def _cleanup_review_impact(self, db, candidates):
+        """Find decision reports that currently rely on snapshots selected for removal."""
+        selected = {path: dataset for dataset, _, path, _, _ in candidates}
+        if not selected:
+            return []
+        retained = {(row['dataset'], row['position']): row['path'] for row in db.execute(
+            'SELECT dataset,position,path FROM versions')}
+        available = {(dataset, path) for (dataset, _), path in retained.items()}
+        names = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM datasets')}
+        impacted = []
+        entries = db.execute('''SELECT dataset,position,step FROM versions
+                                UNION ALL SELECT dataset,position,step FROM retired_version_steps''')
+        for row in entries:
+            try:
+                step = json.loads(row['step'])
+                if not isinstance(step, dict):
+                    raise ValueError('Invalid operation record')
+                dataset, position = row['dataset'], row['position']
+                source = retained.get((dataset, position - 1))
+                if position < 1 or source is None:
+                    continue
+                def add_impact(number, references):
+                    if not all(reference in available for reference in references):
+                        return
+                    affected = sorted({names.get(key, key) for key, path in references if selected.get(path) == key})
+                    if affected:
+                        impacted.append({'dataset_id': dataset, 'dataset_name': names.get(dataset, dataset),
+                                         'history_position': position, 'pipeline_step': number, 'affected_inputs': affected})
+                if step.get('op') == 'deduplicate' and step.get('method') in {'reviewed', 'reviewed_occurrence'}:
+                    add_impact(None, [(dataset, source)])
+                elif step.get('op') == 'pipeline':
+                    metadata, steps = step.get('_replay'), step.get('steps')
+                    if not isinstance(metadata, dict) or not isinstance(steps, list):
+                        continue
+                    bindings, reports = metadata.get('snapshot_bindings'), metadata.get('review_reports')
+                    if not isinstance(bindings, dict) or not isinstance(reports, dict) or bindings.get(dataset) != source:
+                        continue
+                    references = [(dataset, source)]
+                    for index, item in enumerate(steps, start=1):
+                        if not isinstance(item, dict):
+                            raise ValueError('Invalid pipeline step')
+                        report = reports.get(str(index))
+                        if (item.get('op') == 'deduplicate' and item.get('method') in {'reviewed', 'reviewed_occurrence'}
+                                and isinstance(report, dict) and isinstance(report.get('sha256'), str)
+                                and re.fullmatch(r'[0-9a-f]{64}', report['sha256'])
+                                and type(report.get('rows')) is int and report['rows'] >= 0):
+                            add_impact(index, references)
+                        if item.get('op') in {'join', 'append'}:
+                            key = item.get('other_id') or item.get('other')
+                            if not isinstance(key, str) or not isinstance(bindings.get(key), str):
+                                break
+                            if (key, bindings[key]) not in references:
+                                references.append((key, bindings[key]))
+            except (TypeError, ValueError, AttributeError, KeyError) as error:
+                raise ValueError('A snapshot operation record is unreadable; history cleanup was not performed.') from error
+        return sorted(impacted, key=lambda item: (item['dataset_id'], item['history_position'], item['pipeline_step'] or 0))
+
     def history_cleanup_preview(self, keep_undo, identifier=None):
         with self.db() as db:
-            summary, _, versions = self._history_cleanup_plan(db, keep_undo, identifier)
-        return summary, versions
+            summary, candidates, versions = self._history_cleanup_plan(db, keep_undo, identifier)
+            impacted = self._cleanup_task_impact(db, candidates)
+            reviews = self._cleanup_review_impact(db, candidates)
+        summary.update(affected_task_count=len(impacted), affected_tasks=impacted[:20],
+                       affected_review_count=len(reviews), affected_reviews=reviews[:20])
+        return summary, [versions, impacted, reviews]
 
     def prune_history(self, keep_undo, identifier, verify):
         """Retire confirmed undo snapshots, preserving provenance and steps."""
@@ -1045,7 +1462,9 @@ class Workspace:
             with self.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 summary, candidates, versions = self._history_cleanup_plan(db, keep_undo, identifier)
-                verify(versions)
+                impacted = self._cleanup_task_impact(db, candidates)
+                reviews = self._cleanup_review_impact(db, candidates)
+                verify([versions, impacted, reviews])
                 if any(path in self._parquet_readers for _, _, path, _, _ in candidates):
                     raise StaleRevision("A snapshot is still in use. Wait for active tasks and preview again.")
                 positions = [(dataset, position) for dataset, position, _, _, _ in candidates]
@@ -1142,14 +1561,16 @@ class Workspace:
                 pass
 
     @staticmethod
-    def _sha256(path: Path) -> str:
+    def _sha256(path: Path, check_cancel=None) -> str:
         digest = hashlib.sha256()
         with path.open("rb") as source:
             while chunk := source.read(1024 * 1024):
+                if check_cancel is not None:
+                    check_cancel()
                 digest.update(chunk)
         return digest.hexdigest()
 
-    def backup(self, destination: Path) -> dict:
+    def backup(self, destination: Path, *, check_cancel=lambda: None) -> dict:
         """Create a verified, non-overwriting workspace archive."""
         destination = Path(destination).expanduser().resolve()
         if destination.is_relative_to(self.root.expanduser().resolve()):
@@ -1157,28 +1578,52 @@ class Workspace:
         if destination.exists():
             raise FileExistsError(f"Backup destination already exists: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with self.lock:
-            catalog = self.root / "catalog.sqlite3"
-            if not catalog.is_file():
+        with self.lock, tempfile.TemporaryDirectory(prefix='.datakit-backup-catalog-', dir=destination.parent) as working:
+            check_cancel()
+            source_catalog = self.root / "catalog.sqlite3"
+            if not source_catalog.is_file():
                 raise ValueError("The workspace catalog is missing.")
-            with self.db() as db:
+            catalog = Path(working) / 'catalog.sqlite3'
+            with self.db() as source, closing(sqlite3.connect(catalog)) as target:
+                source.backup(target, pages=1024, progress=lambda _status, _remaining, _total: check_cancel())
+                if target.execute('PRAGMA journal_mode=DELETE').fetchone()[0].lower() != 'delete':
+                    raise ValueError('Could not make the workspace catalog backup standalone.')
+            with closing(sqlite3.connect(catalog)) as db:
+                db.row_factory = sqlite3.Row
                 check = db.execute("PRAGMA integrity_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(f"The workspace catalog failed its integrity check: {check}")
-                records = db.execute("SELECT dataset,position,path,rows,fields FROM versions ORDER BY dataset,position").fetchall()
+                version_columns = {column['name'] for column in db.execute('PRAGMA table_info(versions)')}
+                checksum_column = 'snapshot_sha256' if 'snapshot_sha256' in version_columns else 'NULL AS snapshot_sha256'
+                records = db.execute(f"SELECT dataset,position,path,rows,fields,{checksum_column} FROM versions ORDER BY dataset,position").fetchall()
                 datasets = db.execute("SELECT COUNT(*) FROM datasets").fetchone()[0]
-            catalog_info = {"path": "catalog.sqlite3", "size": catalog.stat().st_size, "sha256": self._sha256(catalog)}
+            catalog_size = catalog.stat().st_size
+            if len(records) > 100_000 or catalog_size > MAX_WORKSPACE_BACKUP_BYTES:
+                raise BackupLimitExceeded('Workspace backup exceeds the restore size or file-count limit.')
+            catalog_info = {"path": "catalog.sqlite3", "size": catalog_size, "sha256": self._sha256(catalog, check_cancel)}
             snapshots = []
+            source_bytes = catalog_size
             for row in records:
+                check_cancel()
                 name = row["path"]
                 if not isinstance(name, str) or Path(name).name != name or not name.endswith(".parquet"):
                     raise ValueError("The workspace contains an unsafe snapshot path.")
                 try:
                     path = self._existing_snapshot_path(name)
                     _verify_snapshot_metadata(path, row['rows'], row['fields'])
-                    snapshots.append({"path": name, "size": path.stat().st_size, "sha256": self._sha256(path)})
+                    size = path.stat().st_size
+                    source_bytes += size
+                    if source_bytes > MAX_WORKSPACE_BACKUP_BYTES:
+                        raise BackupLimitExceeded('Workspace backup exceeds the restore size or file-count limit.')
+                    checksum = self._sha256(path, check_cancel)
+                except InterruptedError:
+                    raise
                 except (OSError, SnapshotUnavailable) as error:
                     raise SnapshotUnavailable(f'Workspace snapshot is missing or unreadable: {name}') from error
+                recorded = row['snapshot_sha256']
+                if recorded is not None and (not isinstance(recorded, str) or not re.fullmatch(r'[a-f0-9]{64}', recorded) or checksum != recorded):
+                    raise SnapshotUnavailable(f'Snapshot checksum differs from its recorded version: {name}')
+                snapshots.append({"path": name, "size": size, "sha256": checksum})
             manifest = {
                 "format": "hanziva-datakit-workspace",
                 "version": 1,
@@ -1188,15 +1633,46 @@ class Workspace:
                 "catalog": catalog_info,
                 "snapshots": snapshots,
             }
+            manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf-8')
+            if source_bytes + len(manifest_bytes) > MAX_WORKSPACE_BACKUP_BYTES:
+                raise BackupLimitExceeded('Workspace backup exceeds the restore size or file-count limit.')
             temp = destination.with_name(f".{destination.name}.{uuid4().hex}.partial")
+            created_partial = False
             try:
-                with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
-                    archive.write(catalog, "catalog.sqlite3")
-                    for record in records:
-                        archive.write(self.root / record["path"], record["path"])
-                    archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-                with temp.open('rb+') as output:
+                descriptor = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+                created_partial = True
+                with os.fdopen(descriptor, 'w+b') as output:
+                    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+                        for path, name in [(catalog, 'catalog.sqlite3'), *((self.root / record['path'], record['path']) for record in records)]:
+                            check_cancel()
+                            info = zipfile.ZipInfo.from_file(path, name)
+                            with path.open('rb') as source, archive.open(info, 'w', force_zip64=True) as member:
+                                while chunk := source.read(1024 * 1024):
+                                    check_cancel()
+                                    member.write(chunk)
+                        check_cancel()
+                        archive.writestr("manifest.json", manifest_bytes)
+                    output.flush()
                     os.fsync(output.fileno())
+                if temp.stat().st_size > MAX_WORKSPACE_BACKUP_BYTES:
+                    raise BackupLimitExceeded('Workspace backup exceeds the restore size or file-count limit.')
+                with zipfile.ZipFile(temp, 'r') as archive:
+                    expected_entries = [catalog_info, *snapshots]
+                    if archive.namelist() != [item['path'] for item in expected_entries] + ['manifest.json']:
+                        raise ValueError('The completed backup archive has unexpected entries.')
+                    for entry in expected_entries:
+                        check_cancel()
+                        digest = hashlib.sha256()
+                        with archive.open(entry['path']) as member:
+                            while chunk := member.read(1024 * 1024):
+                                check_cancel()
+                                digest.update(chunk)
+                        if digest.hexdigest() != entry['sha256']:
+                            raise SnapshotUnavailable(f"Backup member changed while being written: {entry['path']}")
+                    if archive.read('manifest.json') != manifest_bytes:
+                        raise ValueError('The completed backup manifest does not match.')
+                checksum = self._sha256(temp, check_cancel)
+                check_cancel()
                 if os.name == 'nt':
                     os.rename(temp, destination)
                 else:
@@ -1204,20 +1680,26 @@ class Workspace:
                     temp.unlink()
                 _sync_directory(destination.parent)
             except BaseException:
-                with suppress(OSError):
-                    temp.unlink(missing_ok=True)
+                if created_partial:
+                    with suppress(OSError):
+                        temp.unlink(missing_ok=True)
                 raise
         return {"path": str(destination), "datasets": datasets, "versions": len(records),
-                "bytes": destination.stat().st_size, "sha256": self._sha256(destination)}
+                "bytes": destination.stat().st_size, "sha256": checksum}
 
     @classmethod
-    def restore(cls, backup: Path, destination: Path) -> dict:
+    def restore(cls, backup: Path, destination: Path, *, check_cancel=lambda: None, _verify_only=False, _read_snapshot_data=False) -> dict:
         """Verify an archive fully, then atomically restore it to an empty directory."""
-        backup = Path(backup).expanduser().resolve()
+        if isinstance(backup, (str, os.PathLike)):
+            backup = Path(backup).expanduser().resolve()
+            if not backup.is_file():
+                raise FileNotFoundError(backup)
+        elif not _verify_only or not hasattr(backup, 'seek') or not hasattr(backup, 'read'):
+            raise ValueError('Choose a seekable workspace backup.')
+        else:
+            backup.seek(0)
         destination = Path(destination).expanduser().resolve()
-        if not backup.is_file():
-            raise FileNotFoundError(backup)
-        if backup == destination or backup.is_relative_to(destination):
+        if isinstance(backup, Path) and (backup == destination or backup.is_relative_to(destination)):
             raise ValueError("The backup archive cannot be inside the restore directory.")
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
@@ -1225,11 +1707,12 @@ class Workspace:
         staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.restore-", dir=destination.parent))
         try:
             with zipfile.ZipFile(backup, "r") as archive:
+                check_cancel()
                 infos = archive.infolist()
                 names = [info.filename for info in infos]
                 if len(names) != len(set(names)) or len(names) > 100_002:
                     raise ValueError("The backup contains duplicate or excessive archive entries.")
-                if sum(info.file_size for info in infos) > 50 * 1024 * 1024 * 1024:
+                if sum(info.file_size for info in infos) > MAX_WORKSPACE_BACKUP_BYTES:
                     raise ValueError("The backup exceeds the 50 GiB restore limit.")
                 for info in infos:
                     if info.is_dir() or normpath(info.filename) != info.filename or info.filename.startswith(("/", "\\")) or "\\" in info.filename:
@@ -1242,11 +1725,12 @@ class Workspace:
                 if manifest_info.file_size > 16 * 1024 * 1024:
                     raise ValueError("The backup manifest is too large.")
                 manifest = json.loads(archive.read("manifest.json"))
-                if manifest.get("format") != "hanziva-datakit-workspace" or manifest.get("version") != 1:
+                if not isinstance(manifest, dict) or manifest.get("format") != "hanziva-datakit-workspace" or manifest.get("version") != 1:
                     raise ValueError("This workspace backup version is not supported.")
                 catalog_info = manifest.get("catalog")
                 snapshot_list = manifest.get("snapshots")
-                if not isinstance(catalog_info, dict) or not isinstance(snapshot_list, list):
+                if (not isinstance(catalog_info, dict) or catalog_info.get('path') != 'catalog.sqlite3'
+                        or not isinstance(snapshot_list, list)):
                     raise ValueError("The backup manifest is incomplete.")
                 expected = {"manifest.json", "catalog.sqlite3"}
                 for snapshot in snapshot_list:
@@ -1259,51 +1743,113 @@ class Workspace:
 
                 extracted = []
                 for entry in [catalog_info, *snapshot_list]:
+                    check_cancel()
                     name = entry.get("path")
                     info = archive.getinfo(name)
-                    if info.file_size != entry.get("size") or not isinstance(entry.get("sha256"), str):
+                    if (type(entry.get('size')) is not int or info.file_size != entry['size']
+                            or not isinstance(entry.get('sha256'), str) or not re.fullmatch(r'[a-f0-9]{64}', entry['sha256'])):
                         raise ValueError(f"Backup size metadata does not match {name}.")
                     target = staging / name
+                    digest = hashlib.sha256()
                     with archive.open(info) as source, target.open("xb") as output:
-                        shutil.copyfileobj(source, output, 1024 * 1024)
-                    if cls._sha256(target) != entry["sha256"]:
+                        while chunk := source.read(1024 * 1024):
+                            check_cancel()
+                            output.write(chunk)
+                            digest.update(chunk)
+                    if digest.hexdigest() != entry["sha256"]:
                         raise ValueError(f"Backup checksum does not match {name}.")
                     extracted.append(name)
 
             catalog = staging / "catalog.sqlite3"
-            with closing(sqlite3.connect(catalog)) as db:
-                db.execute("PRAGMA foreign_keys=ON")
-                if db.execute("PRAGMA user_version").fetchone()[0] > WORKSPACE_SCHEMA_VERSION:
-                    raise ValueError("This backup uses a newer workspace catalog. Upgrade DataKit before restoring it.")
-                if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise ValueError("The restored workspace catalog is corrupt.")
-                if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                    raise ValueError("The restored workspace catalog has broken references.")
-                datasets = db.execute("SELECT id,name,alias,cursor FROM datasets").fetchall()
-                versions = db.execute("SELECT dataset,position,path,rows,fields FROM versions").fetchall()
+            try:
+                with closing(sqlite3.connect(catalog)) as db:
+                    check_cancel()
+                    db.execute("PRAGMA foreign_keys=ON")
+                    if db.execute("PRAGMA user_version").fetchone()[0] > WORKSPACE_SCHEMA_VERSION:
+                        raise ValueError("This backup uses a newer workspace catalog. Upgrade DataKit before restoring it.")
+                    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise ValueError("The restored workspace catalog is corrupt.")
+                    if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                        raise ValueError("The restored workspace catalog has broken references.")
+                    datasets = db.execute("SELECT id,name,alias,cursor FROM datasets").fetchall()
+                    version_columns = {row[1] for row in db.execute('PRAGMA table_info(versions)')}
+                    checksum_column = 'snapshot_sha256' if 'snapshot_sha256' in version_columns else 'NULL'
+                    versions = db.execute(f"SELECT dataset,position,path,rows,fields,{checksum_column} FROM versions").fetchall()
+            except sqlite3.DatabaseError as error:
+                raise ValueError('The restored workspace catalog is corrupt or incomplete.') from error
             if len(datasets) != manifest.get("datasets") or len(versions) != manifest.get("versions"):
                 raise ValueError("The backup manifest counts do not match its catalog.")
             refs = {row[2]: row for row in versions}
             if set(refs) != set(extracted) - {"catalog.sqlite3"}:
                 raise ValueError("The catalog and backup snapshots do not match.")
             dataset_ids = {row[0] for row in datasets}
+            version_positions = {(row[0], row[1]) for row in versions}
+            snapshot_checksums = {item['path']: item['sha256'] for item in snapshot_list}
+            recorded_checksums = 0
             for identifier, name, alias, cursor in datasets:
-                if not identifier or not name or not alias or not any(row[0] == identifier and row[1] == cursor for row in versions):
+                if not identifier or not name or not alias or (identifier, cursor) not in version_positions:
                     raise ValueError("A restored dataset is missing its current version.")
-            for identifier, position, name, rows, fields in versions:
+            for identifier, position, name, rows, fields, recorded in versions:
+                check_cancel()
                 if identifier not in dataset_ids or Path(name).name != name:
                     raise ValueError("The restored catalog references an invalid snapshot.")
+                if recorded is not None:
+                    if (not isinstance(recorded, str) or not re.fullmatch(r'[a-f0-9]{64}', recorded)
+                            or recorded != snapshot_checksums[name]):
+                        raise ValueError(f'Snapshot checksum differs from its recorded version: {name}')
+                    recorded_checksums += 1
                 _verify_snapshot_metadata(staging / name, rows, fields)
+                if _read_snapshot_data:
+                    _verify_snapshot_data(staging / name, rows, check_cancel)
 
+            check_cancel()
+            if _verify_only:
+                return {'datasets': len(datasets), 'versions': len(versions), 'created_at': manifest.get('created_at'),
+                        'recorded_snapshot_checksums': recorded_checksums,
+                        'unrecorded_snapshot_checksums': len(versions) - recorded_checksums}
             if destination.exists():
                 destination.rmdir()
             os.replace(staging, destination)
             return {"path": str(destination), "datasets": len(datasets), "versions": len(versions)}
-        except zipfile.BadZipFile as exc:
+        except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
             raise ValueError("The workspace backup is not a valid ZIP archive.") from exc
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
+
+    @classmethod
+    def verify_backup(cls, source, *, scratch_root=None, expected_sha256=None, deep=False, check_cancel=lambda: None):
+        """Verify a backup without replacing or creating a workspace."""
+        if type(deep) is not bool:
+            raise ValueError('Choose whether to read all snapshot data.')
+        if isinstance(expected_sha256, str):
+            expected_sha256 = expected_sha256.strip().lower() or None
+        if expected_sha256 is not None and (not isinstance(expected_sha256, str) or not re.fullmatch(r'[a-f0-9]{64}', expected_sha256)):
+            raise ValueError('An expected backup SHA-256 must contain 64 hexadecimal characters.')
+        if isinstance(source, (str, os.PathLike)):
+            with Path(source).expanduser().open('rb') as stream:
+                return cls.verify_backup(stream, scratch_root=scratch_root, expected_sha256=expected_sha256,
+                                         deep=deep, check_cancel=check_cancel)
+        source.seek(0, os.SEEK_END)
+        size = source.tell()
+        if size > MAX_WORKSPACE_BACKUP_BYTES:
+            raise BackupLimitExceeded('Workspace backup exceeds the restore size or file-count limit.')
+        source.seek(0)
+        digest = hashlib.sha256()
+        while chunk := source.read(1024 * 1024):
+            check_cancel()
+            digest.update(chunk)
+        checksum = digest.hexdigest()
+        if expected_sha256 is not None and checksum != expected_sha256:
+            raise ValueError('The backup SHA-256 does not match the expected checksum.')
+        source.seek(0)
+        with tempfile.TemporaryDirectory(prefix='datakit-verify-backup-', dir=scratch_root) as working:
+            result = cls.restore(source, Path(working) / 'workspace', check_cancel=check_cancel,
+                                 _verify_only=True, _read_snapshot_data=deep)
+        return {'verified': True, 'bytes': size, 'sha256': checksum,
+                'expected_sha256_matched': expected_sha256 is not None,
+                'snapshot_data': 'readable' if deep else 'not_checked',
+                'snapshots_read': result['versions'] if deep else 0, **result}
 
     def restore_in_place(self, backup: Path) -> dict:
         """Replace the workspace while retaining a safety archive or the previous directory."""
@@ -1313,7 +1859,7 @@ class Workspace:
         staging.rmdir()
         try:
             restored = self.restore(backup, staging)
-            Workspace(staging)
+            Workspace(staging, backup_before_migration=False)
             timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             safety_path = root.parent / f"{root.name}-before-restore-{timestamp}-{uuid4().hex[:8]}.zip"
             safety_kind = 'archive'
@@ -1323,7 +1869,7 @@ class Workspace:
                     raise StaleRevision("Wait for active analyses to finish before restoring the workspace.")
                 try:
                     self.backup(safety_path)
-                except SnapshotUnavailable:
+                except (SnapshotUnavailable, BackupLimitExceeded):
                     safety_kind = 'workspace_directory'
                 # Invalidate revisions held by browser tabs from either workspace.
                 # Restored IDs and revision numbers can otherwise coincide with a
@@ -1347,6 +1893,9 @@ class Workspace:
                             f"Workspace restore was interrupted. The previous workspace is at {displaced}.{safety_detail}"
                         ) from rollback_error
                     raise
+                self._verified_snapshots.clear()
+                self.pre_migration_backup = None
+                self.migrated_this_run = False
             if safety_kind == 'archive':
                 shutil.rmtree(displaced, ignore_errors=True)
             else:

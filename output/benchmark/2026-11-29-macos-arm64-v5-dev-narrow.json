@@ -1,0 +1,142 @@
+{
+  "benchmark": "hanziva-datakit-local-v5",
+  "scenario": "narrow",
+  "environment": {
+    "os": "macOS-27.2.1-arm64-arm-64bit",
+    "hardware": {
+      "architecture": "arm64",
+      "logical_cpus": 10,
+      "model": "MacBookPro18,2",
+      "cpu": "Apple M1 Max",
+      "memory_bytes": 34359738368
+    },
+    "python": "3.12.16",
+    "polars": "1.44.2",
+    "datakit": "0.5.0.dev0",
+    "datakit_origin": "checkout",
+    "installed_metadata_version": "0.1.0",
+    "engine_source_sha256": "87325a2ffb1897550ab0436c06b9b90a7c8b540eb49d1e9c97a8d47b72ff12b1",
+    "commit": "b245ae5482441b01669f7a386278c77aefd9f729",
+    "tracked_changes": false
+  },
+  "run_conditions": {
+    "repeats": 3,
+    "page_rows": 150,
+    "cache": "Fresh temporary workspace. OS file caches are left as-is; timing samples keep run order.",
+    "first_page": "File decode, snapshot commit, row page and JSON serialization. Excludes upload and browser paint.",
+    "reopen_first_page": "New Workspace object and empty in-process checksum cache per sample; operating-system file caches are not cleared.",
+    "p95": "Nearest rank; with three runs this is the maximum of those observed samples.",
+    "disk": "Apparent bytes in the temporary tree, sampled every 0.05 seconds and at measured operation boundaries.",
+    "rss": "Process high-water mark, including setup. Null on Windows when resource usage is unavailable."
+  },
+  "dataset": {
+    "rows": 1000000,
+    "columns": 5,
+    "csv_bytes": 49777946,
+    "parquet_bytes": 3091855
+  },
+  "measurements": {
+    "csv_import_to_first_page": {
+      "runs": 3,
+      "samples_seconds": [
+        4.204456,
+        4.225782,
+        4.181958
+      ],
+      "median_seconds": 4.204456,
+      "p95_seconds": 4.225782
+    },
+    "csv_read": {
+      "runs": 3,
+      "samples_seconds": [
+        4.143655,
+        4.15403,
+        4.151274
+      ],
+      "median_seconds": 4.151274,
+      "p95_seconds": 4.15403
+    },
+    "workspace_first_page": {
+      "runs": 3,
+      "samples_seconds": [
+        0.008503,
+        0.008211,
+        0.00824
+      ],
+      "median_seconds": 0.00824,
+      "p95_seconds": 0.008503
+    },
+    "workspace_first_page_after_reopen": {
+      "runs": 3,
+      "samples_seconds": [
+        0.010175,
+        0.009887,
+        0.009807
+      ],
+      "median_seconds": 0.009887,
+      "p95_seconds": 0.010175
+    },
+    "workspace_filtered_sorted_page": {
+      "runs": 3,
+      "samples_seconds": [
+        0.141876,
+        0.140914,
+        0.148155
+      ],
+      "median_seconds": 0.141876,
+      "p95_seconds": 0.148155
+    },
+    "grouped_aggregation": {
+      "runs": 3,
+      "samples_seconds": [
+        0.017811,
+        0.018245,
+        0.015758
+      ],
+      "median_seconds": 0.017811,
+      "p95_seconds": 0.018245
+    },
+    "read_only_sql_aggregate": {
+      "runs": 3,
+      "samples_seconds": [
+        0.028102,
+        0.026482,
+        0.025248
+      ],
+      "median_seconds": 0.026482,
+      "p95_seconds": 0.028102
+    },
+    "cleaning_transform": {
+      "runs": 3,
+      "samples_seconds": [
+        0.01041,
+        0.007833,
+        0.015381
+      ],
+      "median_seconds": 0.01041,
+      "p95_seconds": 0.015381
+    },
+    "parquet_export": {
+      "runs": 3,
+      "samples_seconds": [
+        0.014042,
+        0.013898,
+        0.01416
+      ],
+      "median_seconds": 0.014042,
+      "p95_seconds": 0.01416
+    },
+    "workspace_backup": {
+      "runs": 3,
+      "samples_seconds": [
+        0.009098,
+        0.008641,
+        0.008366
+      ],
+      "median_seconds": 0.008641,
+      "p95_seconds": 0.009098
+    }
+  },
+  "peak_process_rss_mib": 670.84,
+  "sampled_peak_disk_bytes": 56220723
+}

@@ -8,6 +8,10 @@ type Plan = {
   datasets: {id: string; name: string; snapshot_count: number; bytes: number}[]
   snapshot_count: number
   bytes: number
+  affected_task_count: number
+  affected_tasks: {id: string; kind: 'pipeline' | 'conversion' | 'comparison_export'}[]
+  affected_review_count: number
+  affected_reviews: {dataset_id: string; dataset_name: string; history_position: number; pipeline_step: number | null; affected_inputs: string[]}[]
   preview_token: string
 }
 type Outcome = {removed_files: number; removed_bytes: number; pending_files: number; pending_bytes: number}
@@ -112,6 +116,8 @@ export default function HistoryCleanupDialog({datasets, selected, pendingFiles, 
       </div>
       <p>{t('Current and redo snapshots, import sources and operation records are kept. Removed snapshots require a backup to restore.',
         '保留当前快照、重做快照、导入来源和操作记录。已删除的快照只能从备份恢复。')}</p>
+      <p>{t('Removing an input snapshot can also prevent rebuilding duplicate decision reports in dataset history, including reports for pipelines using that input. Download needed reports or keep a backup first.',
+        '清理输入快照也可能导致数据集历史中的重复记录决定明细无法重建，包括使用该输入的流水线明细。请先下载需要的明细或保留备份。')}</p>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {busy && <p className="inline-status" role="status"><LoaderCircle className="spin" size={15}/>{t('Working…', '处理中…')}</p>}
       {plan && <div>
@@ -124,6 +130,22 @@ export default function HistoryCleanupDialog({datasets, selected, pendingFiles, 
             <td title={dataset.name}>{dataset.name}</td><td>{dataset.snapshot_count}</td><td>{bytesLabel(dataset.bytes)}</td>
           </tr>)}</tbody>
         </table></div>}
+        {plan.affected_task_count > 0 && <div className="error-banner" role="status">
+          <p>{t(`${plan.affected_task_count} completed tasks depend on snapshots in this plan. Their files may no longer be recoverable from task history; their receipts remain. Save needed files or keep more snapshots before continuing.`, `此方案中的快照被 ${plan.affected_task_count} 个已完成任务引用。清理后可能无法从任务历史恢复这些文件；回执仍会保留。继续前请保存所需文件或增加保留的快照数。`)}</p>
+          <details><summary>{t('Affected tasks', '受影响任务')} ({Math.min(plan.affected_task_count, plan.affected_tasks.length)} / {plan.affected_task_count})</summary>
+            <ul>{plan.affected_tasks.map(task => <li key={task.id}>{task.kind === 'pipeline' ? t('Pipeline', '流水线') : task.kind === 'conversion' ? t('Conversion', '格式转换') : t('Comparison export', '对比导出')} · <code>{task.id}</code></li>)}</ul>
+          </details>
+        </div>}
+        {plan.affected_review_count > 0 && <div className="error-banner" role="status">
+          <p>{t(`${plan.affected_review_count} duplicate decision reports may no longer be recoverable after this cleanup. Download them or keep the inputs in a backup.`, `清理后可能无法重建 ${plan.affected_review_count} 份重复记录决定明细。请先下载明细或备份相关输入。`)}</p>
+          <details><summary>{t('Affected decision reports', '受影响的决定明细')} ({Math.min(plan.affected_review_count, plan.affected_reviews.length)} / {plan.affected_review_count})</summary>
+            <ul>{plan.affected_reviews.map(review => <li key={`${review.dataset_id}:${review.history_position}:${review.pipeline_step ?? 0}`}>
+              {review.dataset_name} · {t('History step', '历史步骤')} {review.history_position}
+              {review.pipeline_step !== null && ` · ${t('Pipeline step', '流水线步骤')} ${review.pipeline_step}`}
+              {' · '}{t('Inputs to remove', '将清理的输入')}：{review.affected_inputs.join('、')}
+            </li>)}</ul>
+          </details>
+        </div>}
       </div>}
       {outcome && <p role="status">{t(`Removed ${outcome.removed_files} files and freed ${bytesLabel(outcome.removed_bytes)}.`,
         `已删除 ${outcome.removed_files} 个文件，释放 ${bytesLabel(outcome.removed_bytes)}。`)}</p>}

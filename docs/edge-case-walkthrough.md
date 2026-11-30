@@ -28,7 +28,7 @@ The command checks the original file's SHA-256, applies the recorded import opti
 
 ### Run the same pipeline in the workbench and CLI
 
-On an empty workbench, select **Start seven-order exercise**. Review the import preview and import the file. Select **Continue exercise**, then **Preview pipeline**. The preview lists the two fields to change for `00125`, with the current and proposed values. Apply the pipeline and select **Download delivery ZIP**. To use a separate dataset, open **Pipelines**, load this checkout's template with **Load JSON**, and select **Parquet** for a standalone export. Undo shows the imported version again.
+On an empty workbench, select **Start seven-order exercise**. Review the import preview and import the file. Select **Continue exercise**, then **Preview pipeline**. The preview lists the two fields to change for `00125`, with the current and proposed values. Apply the pipeline and select **Download delivery ZIP**. In the same browser, continuing the exercise can recover the pending or last completed task across tabs when browser storage is available; the task itself remains in the workspace. A historical delivery requires its original snapshot to remain available. To use a separate dataset, open **Pipelines**, load this checkout's template with **Load JSON**, and select **Parquet** for a standalone export. Undo shows the imported version again.
 
 From the folder containing both example files, the CLI reads the same CSV and field settings. The fixture's template accepts its known conversion failures and reports them. Choose a new output file for the second command.
 
@@ -45,7 +45,9 @@ In **Data browser**, select the corrected amount or date of order `00125`. In **
 
 For delivery with a verification manifest, use `datakit run import_edge_cases.pipeline.json --delivery orders-delivery.zip`, or choose **Download delivery ZIP** after applying the pipeline. The ZIP contains the data file and `manifest.json` with row counts, input identity, template and quality-rule digests, and the SHA-256 of the data file.
 
-The recipient can open **Verify delivery ZIP** from the result or workspace menu, or run `datakit verify-delivery orders-delivery.zip`. Verify that the Parquet result reports seven rows and that its saved field types and SHA-256 match the manifest. If the sender provided an output SHA-256 separately, enter it in the dialog or use `--expected-output-sha256`. The source identifiers and rule digests shown in the manifest describe the run that produced the package.
+New workbench deliveries also include available root-import identity and accepted import-finding summaries for each direct input. A `root_import_only` scope means the input has been modified since import: the root does not describe every prior transformation or joined source. `unavailable` means no root metadata was recorded. New CLI deliveries include the supported accepted import findings observed while reading each input. Summaries contain field names and counts, not example values; older deliveries and imports may not have them. Review the manifest before sharing, since file and field names can be sensitive.
+
+The recipient can open **Verify delivery ZIP** from the result or workspace menu, or run `datakit verify-delivery orders-delivery.zip`. Verify that the Parquet result reports seven rows and that its saved field types and SHA-256 match the manifest. If the sender provided an output SHA-256 separately, enter it in the dialog or use `--expected-output-sha256`. The source identifiers, accepted findings and rule digests in the manifest describe the run; delivery verification does not independently verify the original inputs, acceptance decisions or sender identity.
 
 ## 简体中文
 
@@ -77,7 +79,7 @@ datakit validate import_edge_cases.csv --rules quality.json --reproduce-report -
 
 ### 在工作台和命令行运行同一模板
 
-在空工作区选择**开始七行订单演练**，核对导入预览并导入。点击**继续演练**，再点**预览流水线**。预览列出订单 `00125` 的两个字段及改动前后的值。应用后点击**下载交付 ZIP**。若要对已导入的数据单独运行，在**处理流水线**里用**载入 JSON**选择同版本模板，将**输出格式**选为 **Parquet** 即可单独导出。可用撤销回到导入后的版本。
+在空工作区选择**开始七行订单演练**，核对导入预览并导入。点击**继续演练**，再点**预览流水线**。预览列出订单 `00125` 的两个字段及改动前后的值。应用后点击**下载交付 ZIP**。在同一浏览器中，浏览器存储可用时，跨标签页继续演练可找回正在运行或最近完成的任务；任务本身仍保存在工作区。找回历史交付需要其原始快照仍被保留。若要对已导入的数据单独运行，在**处理流水线**里用**载入 JSON**选择同版本模板，将**输出格式**选为 **Parquet** 即可单独导出。可用撤销回到导入后的版本。
 
 在存放两个示例文件的文件夹中运行下面的命令。CLI 会读取同一份 CSV 和字段设置，并报告模板已接受的转换失败。第二条命令需指定一个新文件。
 
@@ -94,4 +96,6 @@ datakit run import_edge_cases.pipeline.json --output ./import-edge-cases.cleaned
 
 需要交付清单时，可运行 `datakit run import_edge_cases.pipeline.json --delivery orders-delivery.zip`，也可应用流水线后选择**下载交付 ZIP**。ZIP 同时包含输出文件和 `manifest.json`，列明行数、输入标识、模板与质量规则摘要及输出文件 SHA-256。
 
-接收方可在流水线结果或工作区菜单打开**核验交付 ZIP**，或者运行 `datakit verify-delivery orders-delivery.zip`。确认 Parquet 结果有 7 行、文件内的字段类型和 SHA-256 均与清单一致。如果发送方另外提供了输出 SHA-256，可以在工作台输入该值，或使用 `--expected-output-sha256`。清单中的输入标识和规则摘要用于追溯产生这份交付的运行记录。
+新的工作台交付还会为每个直接输入记录可取得的根导入标识及已接受的导入异常摘要。`root_import_only` 表示该输入在导入后经过修改；根导入信息不包含此前全部转换或关联来源。`unavailable` 表示没有记录根导入信息。新的 CLI 交付会记录读取每个输入时观察到并接受的受支持导入异常。摘要包含字段名和数量，不含样例值；旧交付或旧导入可能没有这些信息。分享前请检查清单，因为文件名和字段名也可能敏感。
+
+接收方可在流水线结果或工作区菜单打开**核验交付 ZIP**，或者运行 `datakit verify-delivery orders-delivery.zip`。确认 Parquet 结果有 7 行、文件内的字段类型和 SHA-256 均与清单一致。如果发送方另外提供了输出 SHA-256，可以在工作台输入该值，或使用 `--expected-output-sha256`。清单中的输入标识、已接受异常和规则摘要描述运行记录；交付核验不会独立核实原始输入、接受决定或发送者身份。

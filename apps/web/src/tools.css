@@ -204,6 +204,7 @@
 .tool-form > .tool-import-options { grid-column: 1 / -1; }
 .tool-details[open] > summary { margin-bottom: 8px; }
 .tool-details > .tool-caption { margin-bottom: 8px; }
+.tool-sql-preview-query { max-height: 220px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-rule-list:empty,
 .tool-steps:empty { display: none; }
 .tool-rule-list,

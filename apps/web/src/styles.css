@@ -221,6 +221,7 @@ button.grid-sort:hover:not(:disabled) { background: color-mix(in srgb, var(--she
 .field-list-empty { color: var(--muted); padding: 7px; }
 .field-item { min-width: 0; display: flex; align-items: center; min-height: 32px; gap: 7px; padding: 0 7px; border: 1px solid transparent; border-radius: 5px; color: var(--muted); }
 .field-item.active { background: var(--surface); border-color: var(--line); color: var(--text); }
+.field-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .field-item .field-name { min-width: 0; justify-content: flex-start; flex: 1; font: 11px var(--mono); }
 .field-name span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .pin-button { color: var(--subtle); }
@@ -285,6 +286,9 @@ button.grid-sort:hover:not(:disabled) { background: color-mix(in srgb, var(--she
 .delivery-verification-body input { width: 100%; }
 .delivery-verification-dialog button[aria-disabled="true"] { opacity: .43; cursor: default; }
 .task-history-body { max-height: min(54dvh, 430px); overflow: auto; }
+.task-history-search { display: grid; gap: 5px; }
+.task-history-search input { width: 100%; }
+.task-history-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .task-receipt { border: 1px solid var(--line); border-radius: 6px; }
 .task-receipt summary { cursor: pointer; padding: 9px; overflow-wrap: anywhere; }
 .task-receipt summary time { margin-inline-start: 8px; color: var(--muted); font-size: 11px; }
@@ -327,7 +331,9 @@ button.grid-sort:hover:not(:disabled) { background: color-mix(in srgb, var(--she
 .preview-table td.null, .preview-table td.empty-string, .preview-table td.omitted { color: var(--subtle); font-style: italic; }
 .inline-status { display: flex; align-items: center; gap: 7px; color: var(--muted); }
 .error-banner { padding: 8px 10px; color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--panel)); overflow-wrap: anywhere; }
+.version-warning { margin: 10px 20px; display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .toast { display: flex; gap: 10px; align-items: center; position: fixed; right: 15px; bottom: 43px; z-index: 15; max-width: min(440px, calc(100vw - 30px)); background: var(--surface); color: var(--text); border: 1px solid var(--line); padding: 9px 11px; border-radius: 7px; box-shadow: 0 6px 20px #0004; overflow-wrap: anywhere; }
+.backup-progress { bottom: 100px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (max-width: 1180px) {
@@ -381,6 +387,32 @@ button.grid-sort:hover:not(:disabled) { background: color-mix(in srgb, var(--she
   .footer-details { gap: 8px; }
   .workspace-actions .export-button { padding: 0 6px; min-height: 44px; }
   .toolbar-buttons button { padding: 0 6px; font-size: 11px; }
+}
+@media (pointer: coarse) {
+  .top-actions button, button.mobile-menu, button.brand, .catalog-title > .icon-button,
+  button.nav-item, button.catalog-item, .workspace-actions button,
+  .table-tools button, .page-controls .icon-button, .inspector-head .icon-button,
+  .inspector-tabs button, .field-list-pages button, .dialog header .icon-button,
+  .field-item .field-name, .field-item .pin-button, .field-toggle {
+    min-height: 44px;
+  }
+  .top-actions button, button.mobile-menu, .catalog-title > .icon-button,
+  .workspace-actions button, .page-controls .icon-button, .inspector-head .icon-button,
+  .field-list-pages button, .dialog header .icon-button, .field-item .pin-button, .field-toggle {
+    min-width: 44px;
+  }
+  .field-item { padding-inline: 0; gap: 2px; }
+}
+@media (pointer: coarse) and (max-width: 740px) {
+  .app { grid-template-rows: auto minmax(0, 1fr) 28px; }
+  .topbar { flex-wrap: wrap; padding-block: 4px; }
+  .top-actions { flex-basis: 100%; justify-content: flex-end; }
+  .workspace-head { flex-wrap: wrap; }
+  .dataset-heading { flex: 1 1 100%; }
+  .workspace-actions { margin-left: auto; }
+  .table-tools { flex-wrap: wrap; }
+  .table-tools .search-box { width: 100%; height: 44px; }
+  .table-footer { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }

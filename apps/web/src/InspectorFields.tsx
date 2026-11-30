@@ -42,7 +42,7 @@ export default function InspectorFields({columns, hidden, pinned, selected, lang
     </div>}
     <div className="field-list" ref={list}>
       {shown.map(field => <div className={'field-item' + (selected === field.name ? ' active' : '')} key={field.name}>
-        <input type="checkbox" checked={!hidden.has(field.name)} aria-label={t('Show ', '显示 ') + field.name} onChange={() => onToggle(field.name)}/>
+        <label className="field-toggle"><input type="checkbox" checked={!hidden.has(field.name)} aria-label={t('Show ', '显示 ') + field.name} onChange={() => onToggle(field.name)}/></label>
         <button className="bare field-name" onClick={() => onSelect(field.name)} title={field.name} aria-pressed={selected === field.name}>
           <span className="type-mark" aria-hidden="true">{typeMark(field.dtype)}</span><span>{field.name}</span>
         </button>

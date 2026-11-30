@@ -20,7 +20,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from pyarrow import ArrowException
 from pyarrow.parquet import ParquetFile
 
-from . import __version__
+from . import __version__, version_info
 from .files import (
     BoundedOutput, _check_xlsx, _format, _formula_safe_names, _json_invalid_constant,
     _json_pairs, _json_records, _separator, _sqlite, _utf8_input, _xlsx_text, export_file,
@@ -83,7 +83,7 @@ def write_delivery(destination, frame, settings, *, inputs, identity, result=Non
         export_file(frame, output, **settings, max_bytes=max_bytes)
         check_cancel()
         manifest = {
-            'schema_version': 1, 'engine_version': __version__, 'inputs': inputs, **identity,
+            'schema_version': 1, 'engine_version': __version__, 'engine_origin': version_info()['origin'], 'inputs': inputs, **identity,
             'quality_gate': (result or {}).get('quality_gate'),
             'output': {
                 'path': f'data/{output.name}', 'bytes': output.stat().st_size, 'rows': frame.height,
@@ -152,23 +152,24 @@ def _parquet_structure(path):
 
 
 def _delivery_structure(path, kind, output, check_cancel):
-    expected_names = [field['name'] for field in output['fields']]
+    fields = output.get('fields')
+    expected_names = [field['name'] for field in fields] if fields is not None else None
     expected_rows = output['rows']
     settings = output['settings']
     if kind == 'parquet':
         rows, schema = _parquet_structure(path)
         names = [name for name, _ in schema]
-        if [str(dtype) for _, dtype in schema] != [field['type'] for field in output['fields']]:
+        if fields is not None and [str(dtype) for _, dtype in schema] != [field['type'] for field in fields]:
             raise DeliveryVerificationError('The Parquet field types do not match the delivery manifest.')
     elif kind in {'csv', 'tsv'}:
         delimiter = _separator(settings.get('delimiter') or ('\t' if kind == 'tsv' else ','))
-        if settings.get('formula_safe') is True:
+        if settings.get('formula_safe') is True and expected_names is not None:
             mapped = _formula_safe_names(expected_names)
             expected_names = [mapped.get(name, name) for name in expected_names]
-        with _utf8_input(path, settings.get('encoding', 'utf-8')) as source:
+        with _utf8_input(path, settings.get('encoding') or 'utf-8') as source:
             scan = pl.scan_csv(source, separator=delimiter, infer_schema=False, raise_if_empty=False)
             names = scan.collect_schema().names()
-            if names != expected_names and expected_names and expected_names[0].startswith('\ufeff'):
+            if expected_names is not None and names != expected_names and expected_names and expected_names[0].startswith('\ufeff'):
                 # The output encoding was decoded above. A remaining leading BOM belongs to the field name.
                 with source.open('r', encoding='utf-8', newline='') as header:
                     names = next(csv.reader(header, delimiter=delimiter, strict=True), [])
@@ -182,7 +183,8 @@ def _delivery_structure(path, kind, output, check_cancel):
             sheet.reset_dimensions()
             records = sheet.iter_rows(values_only=True)
             names = list(next(records, ()))
-            expected_names = [_xlsx_text(name) or None for name in expected_names]
+            if expected_names is not None:
+                expected_names = [_xlsx_text(name) or None for name in expected_names]
             rows = 0
             for rows, record in enumerate(records, 1):
                 if len(record) > len(names):
@@ -192,11 +194,14 @@ def _delivery_structure(path, kind, output, check_cancel):
                 if rows % 1024 == 0:
                     check_cancel()
     else:
-        names = expected_names
-        expected_keys = set(names)
+        names = expected_names or []
+        expected_keys = set(expected_names) if expected_names is not None else None
         rows = 0
-        with path.open('r', encoding=settings.get('encoding', 'utf-8'), newline='') as source:
+        with path.open('r', encoding=settings.get('encoding') or 'utf-8', newline='') as source:
             for rows, _, row in _json_records(source, kind):
+                if expected_keys is None:
+                    names = list(row)
+                    expected_keys = set(names)
                 if row.keys() != expected_keys:
                     raise DeliveryVerificationError('The JSON record fields do not match the delivery manifest.')
                 if rows > expected_rows:
@@ -208,12 +213,14 @@ def _delivery_structure(path, kind, output, check_cancel):
         raise DeliveryVerificationError(f'The data has more than the {expected_rows} rows declared in the delivery manifest.')
     if rows != expected_rows:
         raise DeliveryVerificationError(f'The delivered row count is {rows}; the manifest declares {expected_rows}.')
-    if names != expected_names:
+    if expected_names is not None and names != expected_names:
         raise DeliveryVerificationError('The delivered field names do not match the delivery manifest.')
+    if expected_names is None and not (kind in {'json', 'jsonl'} and rows == 0) and len(names) != output['columns']:
+        raise DeliveryVerificationError('The delivered field count does not match the conversion receipt.')
     return {
         'rows': rows,
-        'field_names': 'not_serialized' if kind in {'json', 'jsonl'} and rows == 0 else 'matched',
-        'field_types': 'matched' if kind == 'parquet' else 'declared_only',
+        'field_names': 'not_serialized' if kind in {'json', 'jsonl'} and rows == 0 else ('matched' if fields is not None else 'count_matched'),
+        'field_types': 'matched' if kind == 'parquet' and fields is not None else ('declared_only' if fields is not None else 'not_recorded'),
     }
 
 

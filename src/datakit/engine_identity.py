@@ -6,6 +6,8 @@ from pathlib import Path
 import platform
 import re
 
+from . import version_info
+
 
 def _source_digest(root):
     digest = hashlib.sha256()
@@ -29,7 +31,8 @@ def _identity():
         digest = _source_digest(Path(__file__).parent)
     except OSError:
         digest = None
-    return {'source_sha256': digest, 'python': platform.python_version(), 'dependencies': dependencies}
+    return {'source_sha256': digest, 'python': platform.python_version(), 'dependencies': dependencies,
+            'version_info': version_info()}
 
 
 # Capture once at module load. This identifies files on disk, not code altered in memory.

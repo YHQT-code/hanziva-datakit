@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+## 0.5.0 (public preview)
+
+- Allow SQL queries to exclude complete top-level fields containing precision-risk values; show exclusions in preview, apply them to full CSV export, and retain input revisions and precision choices in saved result history.
+- Guard SQL queries and complete CSV exports that reference datasets with nanosecond durations or timezone-aware nanosecond timestamps; require explicit acceptance of possible sub-microsecond precision loss.
+- Preserve SQL preview float text, including negative zero, in the result table and preview CSV; write boolean values consistently in full CSV exports.
+- Make the documented pytest command resolve the repository's release scripts when collecting contributor checks.
+- List directly reviewed cleaning and pipeline decision reports affected by a planned history cleanup, including dependencies on another dataset; invalidate a preview if those dependencies change.
+- Recover reviewed duplicate decisions from newly run pipeline steps using their retained input snapshots and a recorded decision-report digest; warn before history cleanup can remove needed inputs.
+- Rebuild a direct reviewed duplicate-cleaning decision report from its retained input snapshot in dataset history.
+- Identify previously committed imports whose datasets were later removed when recovering a draft, and avoid silently importing them again.
+- Enlarge common navigation, dataset, pagination and field-review targets for coarse pointers, and reflow the narrow touch layout.
+- Carry available direct-input root-import reviews into comparison export receipts when space permits; retain a separately downloadable review and support digest verification without displacing replay data.
+- Keep unfinished import settings in separate browser drafts and allow continuing them in another tab or after restarting the browser, with an exclusive browser lock and explicit save-for-later action; staged files still expire after one hour.
+- Include available root-import identity and accepted import findings in workbench pipeline delivery manifests, with explicit scope for derived inputs; CLI deliveries record supported findings observed while reading their direct input files.
+- Record a bounded, value-free summary of accepted import findings, including affected fields and counts, and show it with import history.
+- Require explicit acceptance when numeric or JSON type inference changes source values or their representation; show totals across all fields and record acceptance with import provenance.
+- Filter recent workspace tasks and find an older retained task by its exact ID, including when it falls outside the latest 100 entries.
+- Recover pending or completed seven-order exercise tasks across tabs in the same browser when local storage is available. Save separate completion references so an older task returning later does not overwrite the newer task; keep at most 32 browser completion references per exercise dataset without deleting workspace receipts. If an interrupted cleaning or pipeline task is not found, retain its reference for another check; forgetting the reference does not cancel the original request.
+- Record creation checksums for new workspace snapshots and check them before reading or backing up; unchanged files reuse an in-process verification cache. Older snapshots remain explicitly unrecorded. Before upgrading an existing catalog to schema 5, create and read back a backup and SHA-256 file; 0.4.0 rollback requires that pre-upgrade backup.
+- Allow the automatic pre-upgrade backup to be placed in an existing directory on another disk; the backup CLI uses its output directory for this purpose.
+- Prepare backups for native browser downloads; verify them without restoring and optionally read every snapshot, checking Parquet page checksums where present.
+- Verify converted files against their receipts, including row counts, recorded field names and Parquet types. New XLSX conversion receipts retain timestamps needed for exact recovery.
+- Preserve numeric types in nested SQL preview CSV cells rather than exporting browser-safe large-integer strings.
+- Show the SQL and source revisions behind each preview; require rerunning when the editor or inputs change before saving or exporting.
+- Identify the executing source checkout's version separately from installed package metadata and expose a mismatch warning without changing the environment.
+- Add a reusable synthetic workspace upgrade and backup-rollback check using existing wheels or a source checkout.
+- Reject missing, blank or non-finite components inside nested comparison keys and report their location.
+- Keep the trial feedback form's example and tutorial links aligned with the release; record optional installation and exercise times and exact large-amount verification.
+- Export every reviewed duplicate candidate with its input revision, key, content fingerprint, keep/remove decision and reason.
+- Preserve the selected occurrence when reviewing identical duplicate records; use a distinct method so older engines reject decisions they cannot honor.
+- Generate both README release links and wheel commands from the project version, and check them alongside the lockfile in CI.
+- Show completed tasks whose recoverable files depend on snapshots in a history-cleanup plan, and require a new preview if those dependencies change.
+- Recover comparison exports from the exact retained input snapshots and verify their bytes, row count and SHA-256 against the original receipt before download.
+- Require explicit acceptance before importing values that failed field-type conversion as null, and bind workbench acceptance to the reviewed parsing settings.
+- Apply CSV and TSV field locks before type inference, so oversized identifiers can be preserved as text and unsupported decimals are reported rather than failing the entire import.
+- Mark an existing chart as out of date when its settings or dataset revision changes, and require rebuilding before exporting it.
+- Save analysis export context with input revision, filter, result scope, pivot omissions and a SHA-256 for the JSONL; current-page JSON also records its settings.
+- Recover converted files from retained input revisions in task history, verifying each file against the original conversion receipt before download.
+- Check all worksheet import settings on retry, while allowing the remaining sheets in a batch to change. Older worksheet receipts require a completed-sheet review instead of assuming their unrecorded settings match.
+
 ## 0.4.0 (public preview)
 
 - Identify exercise edits by unique business keys and expected old values; review duplicate records and keep an explicit, reproducible decision.

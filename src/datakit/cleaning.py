@@ -237,11 +237,12 @@ def _deduplicate(
         if step.get("keys")
         else _selected(frame, step, all_fields=True)
     )
-    method = _method(step, "first", ("first", "last", "none", "detect", "reviewed"))
-    if method == "reviewed":
+    method = _method(step, "first", ("first", "last", "none", "detect", "reviewed", "reviewed_occurrence"))
+    if method in {"reviewed", "reviewed_occurrence"}:
         if not (step.get("keys") or step.get("columns")):
             raise ValueError("Choose duplicate review key fields explicitly.")
-        removed, stats = reviewed_removals(frame, names, step.get("decisions"), check_cancel)
+        removed, stats = reviewed_removals(frame, names, step.get("decisions"), check_cancel,
+                                           require_occurrence=method == 'reviewed_occurrence')
         if removed_examples is not None and removed:
             positions = sorted(removed)[:5]
             values = present_temporals(frame[positions], nested=True, duration=True, all_durations=True)

@@ -2,13 +2,19 @@
 
 The public repository is [YHQT-code/hanziva-datakit](https://github.com/YHQT-code/hanziva-datakit). Use this checklist for each release:
 
-1. Update `CHANGELOG.md` and confirm `pyproject.toml` uses the intended version. Run `uv lock` after changing it, then `uv lock --check` and `python scripts/check_release_versions.py` before committing the lockfile. The CI version check catches a mismatched editable package version; `uv lock --check` also checks the dependency lock.
+1. Update `CHANGELOG.md` and set both `project.version` and `tool.datakit.public-preview-version` in `pyproject.toml` to the intended candidate version. Run `uv lock` after changing the project version, then `python scripts/sync_release_references.py --write` to update the marked installation blocks and trial-guide references. Run `uv lock --check` and `python scripts/check_release_versions.py` before committing. CI checks the editable package version and the separately configured public references, and rejects a non-development candidate if the two versions differ; `uv lock --check` also checks the dependency lock. The candidate references become available only when that release is published. During ordinary development, keep `project.version` at a development version and leave `public-preview-version` pointing to the latest published preview.
 2. Push the candidate and wait for `release-ready` on the exact commit. Require that check on the release branch when the repository plan supports branch protection. The workflow can also be started through **Actions → Build and verify → Run workflow**.
 3. Download the `datakit-wheel` artifact from the successful run. The build uses the checked-out commit time for the wheel timestamps and adds a sibling `.sha256` file. Verify the downloaded directory with `python scripts/wheel_checksum.py verify dist`.
 4. Tag the verified commit. Attach the wheel and checksum from that run to the GitHub release. Include the tested Python and OS matrix and link the changelog, format compatibility, and upgrade notes.
 5. Confirm the maintainer profile, issue reporting, and GitHub private vulnerability reporting. Build the [HANZIVA Labs project page](labs-project-page.md) from the release tag. Publish the technical-service contact when the independent inbox is ready to receive requests.
 
 For a stable release, have an independent user install the candidate and follow the [seven-order walkthrough](edge-case-walkthrough.md) through export. Record their platform, result and any blocker. This check can run while the candidate completes CI. Confirm the representative keyboard and screen reader workflows on supported platforms before describing their accessibility support.
+
+To exercise a synthetic workspace upgrade and rollback without touching a real workspace, use an existing previous wheel and its `.sha256` file:
+
+    python scripts/check_workspace_upgrade.py --previous-wheel /path/to/previous.whl --candidate /path/to/candidate.whl
+
+Both wheels need their matching `.sha256` files. The script imports each wheel directly with the dependencies already available to that Python, creates a synthetic workspace, backs it up, edits it with the candidate, restores the backup and opens it with the previous version. It removes the temporary workspace afterward. A source directory such as `src` can be used instead of the candidate wheel, but the report separately identifies its installed package metadata, which may not match the checkout. This is a workspace API check on one environment; it does not establish installation, browser, screen-reader or cross-platform support.
 
 For results that can be shared publicly, use the **Trial feedback / 独立试用反馈** form in the repository's issue chooser. Record independent completion, completion with help, or the step where the trial stopped.
 

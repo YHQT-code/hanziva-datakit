@@ -49,11 +49,14 @@ def test_cli_serve_loads_the_workbench_when_requested(tmp_path, monkeypatch):
     import uvicorn
     sentinel = object()
     calls = []
-    monkeypatch.setattr(api_module, 'create_app', lambda workspace: calls.append(workspace) or sentinel)
+    monkeypatch.setattr(api_module, 'create_app', lambda workspace, **options: calls.append((workspace, options)) or sentinel)
     monkeypatch.setattr(uvicorn, 'run', lambda target, **options: calls.append((target, options)))
     result = CliRunner().invoke(app, ['serve', '--workspace', str(tmp_path), '--port', '19265'])
     assert result.exit_code == 0, result.output
-    assert calls == [tmp_path, (sentinel, {'host': '127.0.0.1', 'port': 19265, 'proxy_headers': False})]
+    assert calls == [(tmp_path, {'migration_backup_dir': None}), (sentinel, {'host': '127.0.0.1', 'port': 19265, 'proxy_headers': False})]
+    calls.clear()
+    result = CliRunner().invoke(app, ['serve', '--workspace', str(tmp_path), '--migration-backup-dir', str(tmp_path.parent)])
+    assert result.exit_code == 0 and calls[0] == (tmp_path, {'migration_backup_dir': tmp_path.parent})
 
 
 def test_engine_identity_distinguishes_source_environment_and_legacy_receipts():
@@ -126,7 +129,7 @@ def test_order_exercise_conflicts_stop_before_saving(tmp_path):
 
     with TestClient(create_app(tmp_path / 'workspace')) as client:
         staged = client.post('/api/uploads', files={'file': (conflicting.name, conflicting.read_bytes())}).json()
-        item = client.post(f"/api/uploads/{staged['token']}/commit", json={'column_types': config['input_options']['column_types']}).json()
+        item = client.post(f"/api/uploads/{staged['token']}/commit", json={'column_types': config['input_options']['column_types'], 'accept_invalid': True}).json()
         preview = client.post(f"/api/datasets/{item['id']}/pipeline", json={'steps': config['steps'], 'revision': 0})
         assert preview.status_code == 400 and "Step 2" in preview.text, preview.text
         retained, = client.get('/api/datasets').json()
@@ -160,6 +163,169 @@ def test_reviewed_monthly_order_decision_survives_shuffle_and_blocks_changed_can
         run_pipeline(shuffled[[0, 1, 2, 4]], config, customers)
 
 
+def test_duplicate_review_keeps_selected_identical_occurrence_and_rejects_ambiguous_rules(tmp_path):
+    frame = pl.DataFrame({'id': ['001', '001', '001'], 'status': ['paid', 'paid', 'pending']})
+    group = review_duplicate_group(frame, ['id'], offset=1, limit=1)['group']
+    candidate, = group['candidates']
+    assert candidate['record'] == 2 and candidate['occurrence'] == 2 and candidate['identical_count'] == 2
+    decision = {'group_sha256': group['group_sha256'], 'keep_sha256': candidate['row_sha256'],
+                'keep_occurrence': 2, 'reason': 'checked against source'}
+    step = {'op': 'deduplicate', 'keys': ['id'], 'method': 'reviewed_occurrence', 'decisions': [decision]}
+    result, report = transform(frame, step)
+    assert result.height == 1 and report['stats']['retained_examples'][0]['record'] == 2
+    assert [item['source_row'] for item in report['removed_examples']] == [1, 3]
+    pipeline_result, details = run_pipeline(frame, {'version': 1, 'steps': [step]})
+    assert pipeline_result.equals(result) and details['report']['steps'][0]['stats']['retained_examples'][0]['record'] == 2
+    with pytest.raises(ValueError, match='positive identical-record occurrence'):
+        transform(frame, step | {'decisions': [decision | {'keep_occurrence': True}]})
+    with pytest.raises(ValueError, match='occurrence.*no longer present'):
+        transform(frame, step | {'decisions': [decision | {'keep_occurrence': 3}]})
+    with pytest.raises(ValueError, match='Use reviewed_occurrence'):
+        transform(frame, step | {'method': 'reviewed'})
+    legacy = {key: value for key, value in decision.items() if key != 'keep_occurrence'}
+    assert transform(frame, step | {'method': 'reviewed', 'decisions': [legacy]})[1]['stats']['retained_examples'][0]['record'] == 1
+    root = tmp_path / 'workspace'
+    dataset = Workspace(root).add('orders.csv', frame)
+    with TestClient(create_app(root)) as client:
+        preview = payload(client.post(f"/api/datasets/{dataset['id']}/duplicate-review", json={
+            'revision': 0, 'keys': ['id'], 'offset': 1,
+        }))
+        assert preview['group']['candidates'][0]['occurrence'] == 2
+        result = payload(client.post(f"/api/datasets/{dataset['id']}/clean", json={'revision': 0, 'step': step}))
+        assert result['report']['stats']['retained_examples'][0]['record'] == 2
+
+
+def test_duplicate_decision_export_covers_all_groups_and_rejects_incomplete_review(tmp_path):
+    frame = pl.DataFrame({'id': [f'{index:03}' for index in range(7) for _ in range(2)],
+                          'status': ['paid', 'pending'] * 7})
+    decisions = []
+    for index in range(7):
+        group = review_duplicate_group(frame, ['id'], group=index)['group']
+        chosen = group['candidates'][index % 2]
+        decisions.append({'group_sha256': group['group_sha256'], 'keep_sha256': chosen['row_sha256'],
+                          'keep_occurrence': chosen['occurrence'], 'reason': f'approval {index}'})
+    root = tmp_path / 'workspace'
+    dataset = Workspace(root).add('orders.csv', frame)
+    options = {'revision': 0, 'keys': ['id'], 'method': 'reviewed_occurrence', 'decisions': decisions}
+    with TestClient(create_app(root)) as client:
+        endpoint = f"/api/datasets/{dataset['id']}/duplicate-review/export"
+        response = client.post(endpoint, json=options)
+        assert response.is_success
+        records = [json.loads(line) for line in response.text.splitlines()]
+        assert len(records) == 14 and {item['key']['id'] for item in records} == {f'{index:03}' for index in range(7)}
+        assert all(item['dataset'] == {'id': dataset['id'], 'name': 'orders.csv', 'revision': 0} for item in records)
+        assert all(item['key_types'] == {'id': 'String'} for item in records)
+        assert [item['input_record'] for item in records if item['decision'] == 'keep'] == [1, 4, 5, 8, 9, 12, 13]
+        assert records[-1]['reason'] == 'approval 6' and len(records[-1]['row_sha256']) == 64
+        incomplete = client.post(endpoint, json=options | {'decisions': decisions[:-1], 'delivery': 'download'})
+        assert incomplete.status_code == 400 and 'need review' in incomplete.json()['detail']
+        assert 'download_token' not in incomplete.json()
+        workspace = Workspace(root)
+        workspace.commit(dataset['id'], 0, frame, {'op': 'edit'})
+        assert client.post(endpoint, json=options).status_code == 409
+
+
+def test_duplicate_decisions_can_be_recovered_from_retained_cleaning_input(tmp_path):
+    frame = pl.DataFrame({'id': ['001', '001', '002'], 'status': ['paid', 'pending', 'paid']})
+    group = review_duplicate_group(frame, ['id'])['group']
+    choice = group['candidates'][1]
+    decision = {'group_sha256': group['group_sha256'], 'keep_sha256': choice['row_sha256'],
+                'keep_occurrence': choice['occurrence'], 'reason': 'confirmed with customer'}
+    step = {'op': 'deduplicate', 'keys': ['id'], 'method': 'reviewed_occurrence', 'decisions': [decision]}
+    root = tmp_path / 'workspace'
+    dataset = Workspace(root).add('orders.csv', frame)
+    base = f"/api/datasets/{dataset['id']}"
+    with TestClient(create_app(root)) as client:
+        preview = payload(client.post(base + '/clean', json={'revision': 0, 'step': step}))
+        applied = payload(client.post(base + '/clean', json={'revision': 0, 'step': step, 'preview': False,
+                          'input_versions': preview['input_versions'], 'preview_token': preview['preview_token']}))['dataset']
+        undo = payload(client.post(base + '/history/undo', json={'revision': applied['revision']}))
+        current = payload(client.post(base + '/history/redo', json={'revision': undo['revision']}))
+        endpoint = base + '/history/1/duplicate-review/export'
+        assert client.post(endpoint, json={'revision': applied['revision']}).status_code == 409
+        response = client.post(endpoint, json={'revision': current['revision']})
+        assert response.is_success
+        records = [json.loads(line) for line in response.text.splitlines()]
+        assert [(item['input_record'], item['decision'], item['reason']) for item in records] == [
+            (1, 'remove', 'confirmed with customer'), (2, 'keep', 'confirmed with customer')]
+        assert all(item['dataset']['input_snapshot_position'] == 0 and item['dataset']['decision_snapshot_position'] == 1
+                   and item['dataset']['current_revision'] == current['revision'] for item in records)
+        assert all(len(item['dataset']['input_snapshot_sha256']) == 64 for item in records)
+        assert client.post(base + '/history/0/duplicate-review/export', json={'revision': current['revision']}).status_code == 400
+        options = {'dataset_id': dataset['id'], 'keep_undo': 0}
+        cleanup = payload(client.post('/api/workspace/history/cleanup/preview', json=options))
+        assert cleanup['affected_review_count'] == 1
+        assert cleanup['affected_reviews'] == [{'dataset_id': dataset['id'], 'dataset_name': 'orders.csv',
+            'history_position': 1, 'pipeline_step': None, 'affected_inputs': ['orders.csv']}]
+        payload(client.post('/api/workspace/history/cleanup', json=options | {'preview_token': cleanup['preview_token']}))
+        unavailable = client.post(endpoint, json={'revision': current['revision']})
+        assert unavailable.status_code == 400 and 'input snapshot' in unavailable.json()['detail']
+
+
+def test_pipeline_duplicate_decisions_recover_from_recorded_secondary_snapshot(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    orders = workspace.add('orders.csv', pl.DataFrame({'order_id': ['001', '001', '002'],
+        'customer_id': ['c1', 'c1', 'c2'], 'status': ['paid', 'pending', 'paid']}))
+    customers = workspace.add('customers.csv', pl.DataFrame({'customer_id': ['c1', 'c2'], 'name': ['Alice', 'Bob']}))
+    join = {'op': 'join', 'keys': ['customer_id'], 'other_id': customers['id'], 'how': 'left'}
+    joined, _ = transform(workspace.frame(orders['id']), join, workspace.frame(customers['id']))
+    group = review_duplicate_group(joined, ['order_id'])['group']
+    chosen = group['candidates'][1]
+    decision = {'group_sha256': group['group_sha256'], 'keep_sha256': chosen['row_sha256'],
+                'keep_occurrence': chosen['occurrence'], 'reason': 'confirmed'}
+    review = {'op': 'deduplicate', 'keys': ['order_id'], 'method': 'reviewed_occurrence', 'decisions': [decision]}
+    base = f"/api/datasets/{orders['id']}"
+    options = {'revision': 0, 'steps': [join, review], 'options': {'version': 1, 'profile': False}}
+    with TestClient(create_app(root)) as client:
+        preview = payload(client.post(base + '/pipeline', json=options))
+        task = payload(client.post(base + '/pipeline', json=options | {'preview': False,
+            'input_versions': preview['input_versions'], 'preview_token': preview['preview_token']}))
+        for _ in range(100):
+            task = payload(client.get('/api/pipeline-jobs/' + task['id']))
+            if task['state'] in {'succeeded', 'failed', 'cancelled'}:
+                break
+            import time as time_module
+            time_module.sleep(.01)
+        assert task['state'] == 'succeeded', task
+        current = task['result']['dataset']
+        workspace.commit(customers['id'], 0, pl.DataFrame({'customer_id': ['c1', 'c2'], 'name': ['Changed', 'Bob']}), {'op': 'edit'})
+
+    endpoint = base + '/history/1/duplicate-review/export'
+    with TestClient(create_app(root)) as client:
+        response = client.post(endpoint, json={'revision': current['revision'], 'pipeline_step': 2})
+        assert response.is_success, response.text
+        records = [json.loads(line) for line in response.text.splitlines()]
+        assert [(item['input_record'], item['decision'], item['reason']) for item in records] == [(1, 'remove', 'confirmed'), (2, 'keep', 'confirmed')]
+        assert all(item['dataset']['pipeline_step'] == 2 for item in records)
+        assert [(item['id'], item['revision']) for item in records[0]['dataset']['pipeline_inputs']] == [(orders['id'], 0), (customers['id'], 0)]
+        with sqlite3.connect(root / 'catalog.sqlite3') as db:
+            original = db.execute('SELECT step FROM versions WHERE dataset=? AND position=1', (orders['id'],)).fetchone()[0]
+            altered = json.loads(original)
+            altered['_replay']['review_reports']['2']['sha256'] = '0' * 64
+            db.execute('UPDATE versions SET step=? WHERE dataset=? AND position=1', (json.dumps(altered), orders['id']))
+        mismatch = client.post(endpoint, json={'revision': current['revision'], 'pipeline_step': 2, 'delivery': 'download'})
+        assert mismatch.status_code == 400 and 'differ' in mismatch.json()['detail'] and 'download_token' not in mismatch.json()
+        del altered['_replay']['review_reports']
+        with sqlite3.connect(root / 'catalog.sqlite3') as db:
+            db.execute('UPDATE versions SET step=? WHERE dataset=? AND position=1', (json.dumps(altered), orders['id']))
+        old_run = client.post(endpoint, json={'revision': current['revision'], 'pipeline_step': 2})
+        assert old_run.status_code == 400 and 'did not record' in old_run.json()['detail']
+        cleanup_options = {'dataset_id': customers['id'], 'keep_undo': 0}
+        preview = payload(client.post('/api/workspace/history/cleanup/preview', json=cleanup_options))
+        assert preview['affected_review_count'] == 0
+        with sqlite3.connect(root / 'catalog.sqlite3') as db:
+            db.execute('UPDATE versions SET step=? WHERE dataset=? AND position=1', (original, orders['id']))
+        assert client.post('/api/workspace/history/cleanup', json=cleanup_options | {'preview_token': preview['preview_token']}).status_code == 409
+        preview = payload(client.post('/api/workspace/history/cleanup/preview', json=cleanup_options))
+        assert preview['affected_review_count'] == 1
+        assert preview['affected_reviews'] == [{'dataset_id': orders['id'], 'dataset_name': 'orders.csv',
+            'history_position': 1, 'pipeline_step': 2, 'affected_inputs': ['customers.csv']}]
+        payload(client.post('/api/workspace/history/cleanup', json=cleanup_options | {'preview_token': preview['preview_token']}))
+        missing = client.post(endpoint, json={'revision': current['revision'], 'pipeline_step': 2})
+        assert missing.status_code == 400 and 'snapshot' in missing.json()['detail']
+
+
 def test_original_cell_review_preserves_line_identity_after_edits(tmp_path):
     base = Path(__file__).resolve().parents[1] / 'examples'
     source = base / 'import_edge_cases.csv'
@@ -167,7 +333,7 @@ def test_original_cell_review_preserves_line_identity_after_edits(tmp_path):
     root = tmp_path / 'workspace'
     with TestClient(create_app(root)) as client:
         staged = payload(client.post('/api/uploads', files={'file': (source.name, source.read_bytes())}))
-        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=config['input_options']))
+        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=config['input_options'] | {'accept_invalid': True}))
         path = f"/api/datasets/{dataset['id']}"
         step = {'op': 'edit', 'row': 2, 'column': 'amount', 'value': '0.25'}
         preview = payload(client.post(path + '/clean', json={'step': step, 'revision': 0}))
@@ -209,10 +375,13 @@ def test_original_cell_review_multiline_csv_and_excel(tmp_path):
         for name, contents, settings, field, expected, location in [
             ('orders.csv', csv_data, {'column_types': {'id': 'text'}}, 'description', 'first\nsecond',
              {'line_start': 2, 'line_end': 3}),
-            ('orders.xlsx', stream.getvalue(), {'selection': 'Orders', 'column_types': {'amount': 'decimal'}},
+            ('orders.xlsx', stream.getvalue(), {'selection': 'Orders', 'column_types': {'amount': 'decimal'}, 'accept_invalid': True},
              'amount', 'bad-number', {'worksheet': 'Orders', 'worksheet_row': 2}),
         ]:
             staged = payload(client.post('/api/uploads', files={'file': (name, contents)}))
+            if settings.get('accept_invalid'):
+                denied = client.post(f"/api/uploads/{staged['token']}/commit", json={key: value for key, value in settings.items() if key != 'accept_invalid'})
+                assert denied.status_code == 400 and 'will become null' in denied.json()['detail']
             dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=settings))
             response = client.post(f"/api/datasets/{dataset['id']}/source-cell",
                 data={'revision': 0, 'row': 0, 'field': field}, files={'file': (name, contents)})
@@ -308,9 +477,13 @@ def test_xlsx_error_cells_are_distinct_from_text_and_require_separate_acceptance
         assert preview['formula_count'] == 1 and preview['xlsx_error_cell_count'] == 2
         assert client.post(endpoint + '/commit', json=options | {'accept_formula_cache': True}).status_code == 400
         assert client.post(endpoint + '/commit', json=options | {'accept_xlsx_errors': True}).status_code == 400
-        dataset = payload(client.post(endpoint + '/commit', json=options | {'accept_formula_cache': True, 'accept_xlsx_errors': True}))
+        denied = client.post(endpoint + '/commit', json=options | {'accept_formula_cache': True, 'accept_xlsx_errors': True})
+        assert denied.status_code == 400 and 'will become null' in denied.json()['detail']
+        dataset = payload(client.post(endpoint + '/commit', json=options | {'accept_formula_cache': True, 'accept_xlsx_errors': True, 'accept_invalid': True}))
         provenance = Workspace(root).import_source_for_snapshot(dataset['id'], 0, 0)
-        assert provenance['formula_cache_accepted'] and provenance['xlsx_errors_accepted']
+        assert provenance['formula_cache_accepted'] and provenance['xlsx_errors_accepted'] and provenance['invalid_values_accepted']
+        kinds = {item['kind'] for item in provenance['accepted_import_findings']['items']}
+        assert kinds == {'invalid_conversion', 'xlsx_formula_cache', 'xlsx_error_cell'}
 
 
 def test_xlsx_sparse_rows_keep_physical_positions_and_dates(tmp_path):
@@ -513,6 +686,8 @@ def test_null_summary_scans_nested_fields_and_missing_statistics(tmp_path):
     with workspace.db() as db:
         path = workspace.root / workspace._record(db, dataset['id'])['path']
     pq.write_table(frame.to_arrow(), path, write_statistics=False)
+    with workspace.db() as db:
+        db.execute('UPDATE versions SET snapshot_sha256=? WHERE dataset=?', (sha256(path.read_bytes()).hexdigest(), dataset['id']))
     assert workspace.null_summary(dataset['id'], 0) == 2
 
 
@@ -616,6 +791,35 @@ def test_nanosecond_temporal_exports_preserve_values_as_text(tmp_path):
             'input_versions': preview['input_versions'], 'preview_token': preview['preview_token'], 'allow_lossy': True,
         })
         assert response.is_success and response.json() == [expected]
+
+
+def test_analysis_export_context_records_filtered_pivot_scope_and_checksum(tmp_path):
+    workspace = Workspace(tmp_path / 'workspace')
+    dataset = workspace.add('orders.parquet', pl.DataFrame({
+        'group': ['orders'] * 103 + ['other'],
+        'category': [f'category-{index:03}' for index in range(102)] + ['category-000', 'outside'],
+        'include': ['yes'] * 103 + ['no'],
+    }))
+    options = {'revision': 0, 'mode': 'pivot', 'x': 'group', 'y': 'category', 'aggregate': 'count',
+               'filter': {'field': 'include', 'operator': 'equals', 'value': 'yes'}}
+    path = f"/api/datasets/{dataset['id']}/analysis"
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        preview = payload(client.post(path, json=options))
+        assert preview['category_total'] == 102
+        assert preview['category_selected_rows'] == 101 and preview['category_omitted_rows'] == 2
+        result = payload(client.post(path + '/export', json=options | {
+            'delivery': 'download', 'include_context': True, 'limit': 1, 'offset': 0,
+        }))
+        context = result['context']
+        assert context['source_rows'] == 104 and context['matched_rows'] == 103 and context['result_rows'] == 1
+        assert context['category_total'] == 102 and context['category_omitted_rows'] == 2
+        assert context['settings']['filter'] == options['filter'] and 'limit' not in context['settings']
+        assert context['dataset'] == {'id': dataset['id'], 'name': 'orders.parquet', 'revision': 0}
+        download = client.get('/api/report-downloads/' + result['download_token'])
+        assert download.is_success and context['file']['sha256'] == sha256(download.content).hexdigest()
+        assert context['file']['bytes'] == len(download.content) and context['file']['rows'] == 1
+        row = json.loads(download.content)
+        assert row['group'] == 'orders' and len(row) == 101
 
 
 def test_nanosecond_analysis_and_quality_evidence_preserve_values(tmp_path):
@@ -905,6 +1109,37 @@ def test_comparison_preserves_nested_temporal_values():
     assert compare_frames(durations, changed, ['id'], tolerance=1000)['modified'] == 1
 
 
+def test_comparison_rejects_missing_components_inside_nested_keys(tmp_path):
+    from datakit.analytics import ComparisonKeyError
+
+    cases = [
+        (pl.Series('key', [[1, None]], dtype=pl.List(pl.Int64)), [1]),
+        (pl.Series('key', [[1.0, float('nan')]], dtype=pl.List(pl.Float64)), [1]),
+        (pl.Series('key', [{'order': '001', 'region': '  '}]), ['region']),
+        (pl.Series('key', [[{'code': ''}]]), [0, 'code']),
+    ]
+    for key, expected_path in cases:
+        frame = pl.DataFrame({'key': key, 'value': [1]})
+        with pytest.raises(ComparisonKeyError) as error:
+            compare_frames(frame, frame, ['key'])
+        assert error.value.diagnostic == {'kind': 'missing_key', 'column': 'key', 'side': 'old', 'row': 0,
+                                          'key_path': expected_path}
+        with pytest.raises(ComparisonKeyError):
+            list(iter_diff_changes(frame, frame, ['key']))
+    valid = pl.DataFrame({'key': [[1, 2], [3, 4]], 'value': [1, 2]})
+    invalid = pl.DataFrame({'key': [[1, 2], [3, None]], 'value': [1, 2]})
+    assert compare_frames(valid, valid, ['key'])['changes_total'] == 0
+    workspace = Workspace(tmp_path / 'workspace')
+    old, new = workspace.add('old.parquet', valid), workspace.add('new.parquet', invalid)
+    options = {'old_id': old['id'], 'new_id': new['id'], 'old_revision': 0, 'new_revision': 0, 'keys': ['key']}
+    with TestClient(create_app(workspace.root)) as client:
+        for endpoint in ('/api/compare', '/api/compare/export'):
+            response = client.post(endpoint, json=options)
+            assert response.status_code == 400
+            assert response.json()['comparison_key'] == {'kind': 'missing_key', 'column': 'key', 'side': 'new',
+                                                          'row': 1, 'key_path': [1]}
+
+
 def test_nonfinite_evidence_covers_added_removed_and_modified_rows():
     from datakit.serialization import json_data
     old = pl.DataFrame({'id': [1, 2], 'value': [float('-inf'), float('nan')]})
@@ -1146,16 +1381,18 @@ def test_workspace_records_catalog_schema_and_refuses_newer_versions(tmp_path):
     root = tmp_path / "workspace"
     Workspace(root)
     with sqlite3.connect(root / "catalog.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         db.execute("DROP TABLE import_receipts")
         db.execute("DROP TABLE retired_version_steps")
         db.execute("DROP TABLE pending_history_cleanup")
         db.execute("ALTER TABLE pipeline_tasks DROP COLUMN kind")
         db.execute("ALTER TABLE pipeline_tasks DROP COLUMN request_key")
+        db.execute("ALTER TABLE versions DROP COLUMN snapshot_sha256")
         db.execute("PRAGMA user_version=1")
     Workspace(root)
     with sqlite3.connect(root / "catalog.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert 'snapshot_sha256' in {row[1] for row in db.execute('PRAGMA table_info(versions)')}
         assert db.execute("SELECT count(*) FROM import_receipts").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM retired_version_steps").fetchone()[0] == 0
         assert db.execute("SELECT kind,request_key FROM pipeline_tasks").fetchall() == []
@@ -1168,6 +1405,160 @@ def test_workspace_records_catalog_schema_and_refuses_newer_versions(tmp_path):
         Workspace(future)
     with sqlite3.connect(future / "catalog.sqlite3") as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 99
+
+
+def test_schema_upgrade_saves_a_verified_backup_before_migration(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': [1, 2]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
+        db.execute('PRAGMA user_version=4')
+        assert db.execute('PRAGMA journal_mode=WAL').fetchone()[0].lower() == 'wal'
+        db.execute('PRAGMA wal_autocheckpoint=0')
+        db.execute("INSERT INTO quality_rule_sets(id,name,current_version) VALUES ('migration-rule','Before migration',1)")
+        db.execute("INSERT INTO quality_rule_versions(set_id,version,rules,weights,created_at) VALUES ('migration-rule',1,'[]','{}',1)")
+        db.commit()
+        upgraded = Workspace(root)
+        saved = upgraded.pre_migration_backup
+        assert saved and saved['from_schema'] == 4 and saved['to_schema'] == 5
+        backup = Path(saved['path'])
+        assert backup.is_file() and sha256(backup.read_bytes()).hexdigest() == saved['sha256']
+        assert backup.with_name(backup.name + '.sha256').read_text().startswith(saved['sha256'])
+        assert Workspace.verify_backup(backup)['unrecorded_snapshot_checksums'] == 1
+        restored = tmp_path / 'old-restored'
+        Workspace.restore(backup, restored)
+        with sqlite3.connect(restored / 'catalog.sqlite3') as old:
+            assert old.execute('PRAGMA user_version').fetchone()[0] == 4
+            assert old.execute("SELECT name FROM quality_rule_sets WHERE id='migration-rule'").fetchone()[0] == 'Before migration'
+            assert old.execute('SELECT id FROM datasets').fetchone()[0] == dataset['id']
+    assert upgraded.frame(dataset['id']).get_column('id').to_list() == [1, 2]
+
+
+def test_schema_upgrade_does_not_modify_catalog_if_backup_fails(tmp_path, monkeypatch):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    workspace.add('orders.csv', pl.DataFrame({'id': [1]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
+        db.execute('PRAGMA user_version=4')
+
+    def fail_backup(*args, **kwargs):
+        raise OSError('backup unavailable')
+
+    monkeypatch.setattr(Workspace, 'backup', fail_backup)
+    with pytest.raises(RuntimeError, match='pre-upgrade backup failed.*backup unavailable'):
+        Workspace(root)
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+        assert 'snapshot_sha256' not in {row[1] for row in db.execute('PRAGMA table_info(versions)')}
+
+
+def test_schema_upgrade_refuses_an_active_workspace_server(tmp_path):
+    from datakit.locks import WorkspaceServerLock
+
+    root = tmp_path / 'workspace'
+    Workspace(root).add('orders.csv', pl.DataFrame({'id': [1]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
+        db.execute('PRAGMA user_version=4')
+    lock = WorkspaceServerLock(root)
+    lock.acquire()
+    try:
+        with pytest.raises(RuntimeError, match='Another DataKit server'):
+            Workspace(root)
+        with sqlite3.connect(root / 'catalog.sqlite3') as db:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+        assert not list(tmp_path.glob('workspace-before-schema-*.zip'))
+    finally:
+        lock.release()
+
+
+def test_schema_upgrade_can_use_an_external_backup_directory(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    workspace.add('orders.csv', pl.DataFrame({'id': [1]}))
+    outside = tmp_path / 'other-disk'
+    outside.mkdir()
+    inside = root / 'inside'
+    inside.mkdir()
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
+        db.execute('PRAGMA user_version=4')
+    for invalid in (inside, tmp_path / 'missing'):
+        with pytest.raises(ValueError, match='pre-upgrade backup'):
+            Workspace(root, migration_backup_dir=invalid)
+        with sqlite3.connect(root / 'catalog.sqlite3') as db:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+    with TestClient(create_app(root, migration_backup_dir=outside)) as client:
+        recovery = payload(client.get('/api/workspace/recovery'))
+        saved = recovery['pre_migration_backup']
+        assert Path(saved['path']).parent == outside
+        assert saved['available'] and recovery['migration_occurred']
+        assert Path(saved['path'] + '.sha256').is_file()
+        assert Workspace.verify_backup(Path(saved['path']), expected_sha256=saved['sha256'])['verified']
+    with TestClient(create_app(root)) as client:
+        recovery = payload(client.get('/api/workspace/recovery'))
+        assert not recovery['migration_occurred']
+        assert recovery['pre_migration_backup']['path'] == saved['path']
+        assert recovery['pre_migration_backup']['available']
+        Path(saved['path']).rename(outside / 'temporarily-disconnected.zip')
+        assert not payload(client.get('/api/workspace/recovery'))['pre_migration_backup']['available']
+
+
+def test_schema_five_without_migration_history_remains_readable(tmp_path):
+    root = tmp_path / 'workspace'
+    Workspace(root).add('orders.csv', pl.DataFrame({'id': [1]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('DROP TABLE workspace_migration_backups')
+    with TestClient(create_app(root)) as client:
+        recovery = payload(client.get('/api/workspace/recovery'))
+        assert recovery['pre_migration_backup'] is None and not recovery['migration_occurred']
+        assert len(payload(client.get('/api/datasets'))) == 1
+
+
+def test_restore_updates_migration_backup_information(tmp_path):
+    root = tmp_path / 'workspace'
+    Workspace(root).add('old.csv', pl.DataFrame({'id': [1]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
+        db.execute('PRAGMA user_version=4')
+    replacement = Workspace(tmp_path / 'replacement')
+    replacement.add('new.csv', pl.DataFrame({'id': [2]}))
+    archive = tmp_path / 'replacement.zip'
+    replacement.backup(archive)
+    with TestClient(create_app(root)) as client:
+        before = payload(client.get('/api/workspace/recovery'))
+        assert before['migration_occurred'] and before['pre_migration_backup']['available']
+        restored = client.post('/api/workspace/restore', files={'file': ('backup.zip', archive.read_bytes())})
+        assert restored.is_success
+        after = payload(client.get('/api/workspace/recovery'))
+        assert not after['migration_occurred'] and after['pre_migration_backup'] is None
+        assert Path(before['pre_migration_backup']['path']).exists()
+
+
+def test_cli_backup_places_preupgrade_copy_on_output_disk(tmp_path):
+    root = tmp_path / 'workspace'
+    Workspace(root).add('orders.csv', pl.DataFrame({'id': [1]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
+        db.execute('PRAGMA user_version=4')
+    outside = tmp_path / 'other-disk'
+    outside.mkdir()
+    destination = outside / 'workspace.zip'
+    destination.write_bytes(b'existing')
+    runner = CliRunner()
+    rejected = runner.invoke(app, ['backup', str(destination), '--workspace', str(root)])
+    assert rejected.exit_code == 2 and destination.read_bytes() == b'existing'
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+    destination.unlink()
+    created = runner.invoke(app, ['backup', str(destination), '--workspace', str(root)])
+    assert created.exit_code == 0, created.output
+    receipt = json.loads(created.stdout)
+    assert destination.is_file() and Path(receipt['pre_migration_backup']['path']).parent == outside
+    assert Workspace.verify_backup(destination)['verified']
+    assert Workspace.verify_backup(Path(receipt['pre_migration_backup']['path']))['verified']
 
 
 def test_local_import_filter_edit_history_and_export(tmp_path):
@@ -1295,6 +1686,28 @@ def test_pipeline_rechecks_inputs_at_enqueue(tmp_path, monkeypatch):
         })
         assert response.status_code == 409
         assert workspace.get(primary['id'])['revision'] == 0
+
+
+def test_task_history_can_find_older_retained_task_by_exact_id(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    dataset = workspace.add('source.csv', pl.DataFrame({'id': [1]}))
+    for index in range(101):
+        workspace.save_pipeline_task({
+            'id': f'{index:032x}', 'dataset': dataset['id'], 'revision': 0,
+            'kind': 'cleaning', 'state': 'failed', 'progress': 0, 'phase': 'failed',
+            'created_at': float(index), 'finished_at': float(index), 'error': 'example',
+            'result': None, 'input_versions': [dataset | {'revision': 0}],
+        })
+    with TestClient(create_app(root)) as client:
+        recent = payload(client.get('/api/jobs'))
+        old_id = f'{0:032x}'
+        assert len(recent) == 100 and all(item['id'] != old_id for item in recent)
+        found = payload(client.get('/api/jobs', params={'task_id': old_id}))
+        assert len(found) == 1 and found[0]['id'] == old_id
+        assert found[0]['dataset_id'] == dataset['id'] and found[0]['state'] == 'failed'
+        assert payload(client.get('/api/jobs', params={'task_id': 'does-not-exist'})) == []
+        assert client.get('/api/jobs', params={'task_id': 'x' * 129}).status_code == 400
 
 
 def test_pipeline_job_uses_frozen_secondary_input_revision(tmp_path):
@@ -1514,10 +1927,58 @@ def test_import_preview_locks_field_types_and_reports_invalid_source_rows(tmp_pa
         assert preview["rows"][0]["order_id"] == "001"
         assert preview["rows"][0]["amount"] == "12345678901234567890.12"
         assert preview["type_locks"][1]["invalid_count"] == 1
+        assert preview["invalid_lock_values"] == 1 and preview["invalid_lock_fields"] == 1
         assert preview["type_locks"][1]["examples"] == [{"row": 3, "value": "invalid", "line_start": 3, "line_end": 3}]
-        imported = payload(client.post(f"/api/uploads/{upload['token']}/commit", json=options))
+        denied = client.post(f"/api/uploads/{upload['token']}/commit", json=options)
+        assert denied.status_code == 400 and 'will become null' in denied.json()['detail']
+        imported = payload(client.post(f"/api/uploads/{upload['token']}/commit", json=options | {'accept_invalid': True}))
         assert imported["columns"][0]["dtype"] == "String"
         assert imported["columns"][1]["dtype"].startswith("Decimal")
+
+
+def test_csv_type_locks_apply_before_inference_for_oversized_numbers(tmp_path):
+    identifier = '9' * 42
+    source = f'order_id,amount,note\n{identifier},{identifier},\n00012,12.34,""\n00013,1.00,NULL\n'.encode()
+    options = {'column_types': {'order_id': 'text', 'amount': 'decimal'}}
+    path = tmp_path / 'orders.csv'
+    path.write_bytes(source)
+    diagnostics = []
+    frame = read_file(path, column_types=options['column_types'], diagnostics=diagnostics, warnings=[])
+    assert frame['order_id'].to_list() == [identifier, '00012', '00013']
+    assert frame['amount'].to_list() == [None, Decimal('12.34'), Decimal('1.00')]
+    assert frame['note'].to_list() == [None, '', 'NULL']
+    assert next(item for item in diagnostics if item['column'] == 'amount')['invalid_count'] == 1
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        upload = payload(client.post('/api/uploads', files={'file': ('orders.csv', source)}))
+        endpoint = '/api/uploads/' + upload['token']
+        preview = payload(client.post(endpoint + '/preview', json=options))
+        assert preview['rows'][0]['order_id'] == identifier
+        assert next(item for item in preview['type_locks'] if item['column'] == 'amount')['invalid_count'] == 1
+        dataset = payload(client.post(endpoint + '/commit', json=options | {'accept_invalid': True}))
+        page = payload(client.post('/api/datasets/' + dataset['id'] + '/rows', json={}))
+        assert [row['note'] for row in page['rows']] == [None, '', 'NULL']
+        assert page['rows'][0]['order_id'] == identifier
+
+
+def test_json_inference_changes_require_acceptance_or_preservation(tmp_path):
+    source = b'[{"value":9007199254740993},{"value":0.1}]'
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        staged = payload(client.post('/api/uploads', files={'file': ('orders.json', source)}))
+        path = f"/api/uploads/{staged['token']}"
+        preview = payload(client.post(path + '/preview', json={}))
+        assert preview['representation_changed_fields'] == 1
+        assert preview['representation_changed_values'] == 1
+        assert client.post(path + '/commit', json={}).status_code == 400
+        safe = {'json_text_columns': ['value']}
+        safe_preview = payload(client.post(path + '/preview', json=safe))
+        assert safe_preview['representation_changed_values'] == 0
+        saved = payload(client.post(path + '/commit', json=safe))
+        rows = payload(client.post(f"/api/datasets/{saved['id']}/rows", json={}))
+        assert rows['rows'][0]['value'] == '9007199254740993'
+        second = payload(client.post('/api/uploads', files={'file': ('orders.json', source)}))
+        changed = payload(client.post(f"/api/uploads/{second['token']}/commit", json={'accept_representation_change': True}))
+        origin = Workspace(tmp_path / 'workspace').import_source_for_snapshot(changed['id'], 0, 0)
+        assert origin['accepted_import_findings'] == {'items': [{'kind': 'json_representation', 'column': 'value', 'count': 1}], 'omitted': 0}
 
 
 def test_delimited_import_projects_fidelity_fields_and_preserves_source_positions(tmp_path, monkeypatch):
@@ -1593,6 +2054,8 @@ def test_import_preview_pages_fields_and_diagnostics_without_reloading_the_table
         path = f"/api/uploads/{staged['token']}"
         first = payload(client.post(path + '/preview', json=options))
         assert first['field_total'] == len(names) and first['next_field_offset'] == 24
+        assert first['invalid_lock_fields'] == 1 and first['invalid_lock_values'] == 1 and first['type_locks'] == []
+        assert first['representation_changed_fields'] == 1 and first['representation_changed_values'] == 1
         assert first['flagged_fields'] == 2 and first['import_warnings'] == []
         assert first['truncated_cells'] == [{'text': 'shortened'}]
         assert first['rows'][0]['text'] == long_text[:240] + '…'
@@ -1611,10 +2074,25 @@ def test_import_preview_pages_fields_and_diagnostics_without_reloading_the_table
             found = payload(client.post(path + '/preview?field_search=LOCK', json=options))
             assert [column['name'] for column in found['columns']] == ['locked']
 
-        imported = payload(client.post(path + '/commit', json=options))
+        denied = client.post(path + '/commit', json=options | {'accept_invalid': True})
+        assert denied.status_code == 400 and 'change during type inference' in denied.json()['detail']
+        imported = payload(client.post(path + '/commit', json=options | {'accept_invalid': True, 'accept_representation_change': True}))
         actual = Workspace(root).frame(imported['id'], 0)
         assert actual.width == len(names)
         assert actual.row(0, named=True)['text'] == long_text
+        history = payload(client.get(f"/api/datasets/{imported['id']}/history"))
+        assert history['steps'][0]['source']['representation_changes_accepted'] is True
+        summary = history['steps'][0]['source']['accepted_import_findings']
+        assert summary == {'items': [{'kind': 'invalid_conversion', 'column': 'locked', 'count': 1},
+                                     {'kind': 'numeric_representation', 'column': 'order_id', 'count': 1}], 'omitted': 0}
+        assert invalid_value not in json.dumps(summary)
+
+
+def test_import_finding_summary_has_bounded_size_and_no_sample_values():
+    findings = [{'column': f'field_{index}', 'invalid_count': 1, 'examples': [{'value': 'private'}]} for index in range(130)]
+    result = api_module.import_finding_summary(findings, [])
+    assert len(result['items']) == 100 and result['omitted'] == 30
+    assert 'private' not in json.dumps(result)
 
 
 def test_import_preview_bounds_json_bytes_and_marks_oversized_nested_values(tmp_path, monkeypatch):
@@ -1697,10 +2175,34 @@ def test_workbook_sheet_import_keeps_successes_and_retries_only_failed_sheets(tm
         assert len(partial["datasets"]) == 1
         assert partial["datasets"][0]["name"].endswith("Orders.xlsx")
         assert partial["failures"][0]["selection"] == "Notes"
+        replay = payload(client.post(f"/api/uploads/{upload['token']}/commit-sheets?keep_staged=true", json={
+            "selections": ["Orders"], "column_types_by_selection": {"Orders": {"order_id": "text"}},
+        }))
+        assert replay["datasets"] == partial["datasets"] and not replay["failures"]
         retried = payload(client.post(f"/api/uploads/{upload['token']}/commit-sheets", json={"selections": ["Notes"]}))
         assert len(retried["datasets"]) == 1
         assert retried["failures"] == [] and retried["pending"] is False
         assert len(payload(client.get("/api/datasets"))) == 2
+
+
+def test_workbook_sheet_requires_confirmation_before_importing_invalid_values(tmp_path):
+    workbook = Workbook()
+    workbook.active.title = 'Orders'
+    workbook.active.append(['amount'])
+    workbook.active.append(['not-a-number'])
+    source = BytesIO()
+    workbook.save(source)
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        upload = payload(client.post('/api/uploads', files={'file': ('orders.xlsx', source.getvalue())}))
+        path = f"/api/uploads/{upload['token']}"
+        settings = {'selections': ['Orders'], 'column_types_by_selection': {'Orders': {'amount': 'decimal'}}}
+        preview = payload(client.post(path + '/preview', json={'selection': 'Orders', 'column_types': {'amount': 'decimal'}}))
+        assert preview['invalid_lock_values'] == 1
+        denied = payload(client.post(path + '/commit-sheets?keep_staged=true', json=settings))
+        assert denied['datasets'] == [] and 'will become null' in denied['failures'][0]['error']
+        confirmed = payload(client.post(path + '/commit-sheets?keep_staged=true', json=settings | {'accept_invalid': True}))
+        assert len(confirmed['datasets']) == 1 and confirmed['failures'] == []
+        assert payload(client.post(path + '/commit-sheets?keep_staged=true', json=settings))['datasets'] == []
 
 
 def test_kept_workbook_commits_one_sheet_and_replays_without_duplicates(tmp_path, monkeypatch):
@@ -1733,6 +2235,10 @@ def test_kept_workbook_commits_one_sheet_and_replays_without_duplicates(tmp_path
 
         changed = payload(client.post(commit, json={"selections": ["Orders"]}))
         assert changed["datasets"] == [] and changed["failures"][0]["selection"] == "Orders"
+        for altered in ({"infer_types": False}, {"accept_formula_cache": True}, {"accept_xlsx_errors": True}):
+            changed = payload(client.post(commit, json=options | altered))
+            assert changed["datasets"] == []
+            assert "already committed with different settings" in changed["failures"][0]["error"]
         assert payload(client.post(path + "/preview", json={"selection": "Notes"}))["columns"][0]["name"] == "note"
         second = payload(client.post(commit, json={"selections": ["Notes"]}))
         assert second["pending"] and second["failures"] == []
@@ -1753,6 +2259,7 @@ def test_import_recovery_reopens_staged_workbook_and_replays_receipts(tmp_path):
     workspace = tmp_path / "workspace"
 
     with TestClient(create_app(workspace)) as client:
+        workspace_id = payload(client.get('/api/workspace/recovery'))['workspace_id']
         upload = payload(client.post("/api/uploads", files={"file": ("batch.xlsx", source.getvalue())}))
         csv = payload(client.post("/api/uploads", files={"file": ("orders.csv", b"id\n1\n")}))
         workbook_path = f"/api/uploads/{upload['token']}"
@@ -1763,12 +2270,17 @@ def test_import_recovery_reopens_staged_workbook_and_replays_receipts(tmp_path):
         csv_result = payload(client.post(csv_path, json={}))
 
     with TestClient(create_app(workspace)) as client:
-        status = payload(client.post("/api/uploads/status", json={"tokens": [upload["token"], csv["token"]]}))
+        assert payload(client.get('/api/workspace/recovery'))['workspace_id'] == workspace_id
+        rejected = client.post('/api/uploads/status', json={'tokens': [upload['token']], 'workspace_id': 'different-workspace'})
+        assert rejected.status_code == 409
+        status = payload(client.post("/api/uploads/status", json={"tokens": [upload["token"], csv["token"]], 'workspace_id': workspace_id}))
         assert status[upload["token"]] == {
-            "staged": True, "file_committed": False, "sheets_committed": ["Orders"], "datasets": [orders],
+            "staged": True, "file_committed": False, "sheets_committed": ["Orders"],
+            "file_removed": False, "sheets_removed": [], "datasets": [orders],
         }
         assert status[csv["token"]] == {
-            "staged": False, "file_committed": True, "sheets_committed": [], "datasets": [csv_result],
+            "staged": False, "file_committed": True, "sheets_committed": [],
+            "file_removed": False, "sheets_removed": [], "datasets": [csv_result],
         }
         assert payload(client.post(csv_path, json={})) == csv_result
         assert payload(client.post(sheet_path, json=order_options))["datasets"] == [orders]
@@ -1778,6 +2290,63 @@ def test_import_recovery_reopens_staged_workbook_and_replays_receipts(tmp_path):
         assert len(payload(client.get("/api/datasets"))) == 3
         assert payload(client.delete(workbook_path))["ok"]
         assert not (workspace / ".pending-imports" / upload["token"]).exists()
+
+
+def test_import_recovery_distinguishes_removed_datasets_from_committed_receipts(tmp_path):
+    workbook = Workbook()
+    workbook.active.title = "Orders"
+    workbook.active.append(["id"])
+    workbook.active.append(["1"])
+    workbook.create_sheet("Notes").append(["note"])
+    source = BytesIO()
+    workbook.save(source)
+    with TestClient(create_app(tmp_path / "workspace")) as client:
+        book = payload(client.post('/api/uploads', files={'file': ('batch.xlsx', source.getvalue())}))
+        csv = payload(client.post('/api/uploads', files={'file': ('orders.csv', b'id\n1\n')}))
+        sheet_path = f"/api/uploads/{book['token']}/commit-sheets?keep_staged=true"
+        orders = payload(client.post(sheet_path, json={'selections': ['Orders']}))['datasets'][0]
+        notes = payload(client.post(sheet_path, json={'selections': ['Notes']}))['datasets'][0]
+        csv_result = payload(client.post(f"/api/uploads/{csv['token']}/commit", json={}))
+        payload(client.delete('/api/datasets/' + orders['id']))
+        payload(client.delete('/api/datasets/' + csv_result['id']))
+
+        status = payload(client.post('/api/uploads/status', json={'tokens': [book['token'], csv['token']]}))
+        assert set(status[book['token']]['sheets_committed']) == {'Orders', 'Notes'}
+        assert status[book['token']]['sheets_removed'] == ['Orders']
+        assert status[book['token']]['datasets'] == [notes]
+        assert status[csv['token']]['file_committed'] and status[csv['token']]['file_removed']
+        assert status[csv['token']]['datasets'] == []
+        assert not client.post(f"/api/uploads/{csv['token']}/commit", json={}).is_success
+        replay = payload(client.post(sheet_path, json={'selections': ['Orders']}))
+        assert replay['datasets'] == [] and replay['failures']
+        assert payload(client.get('/api/datasets')) == [notes]
+
+
+def test_legacy_worksheet_receipt_requires_review_after_upgrade(tmp_path):
+    workbook = Workbook()
+    workbook.active.title = "Orders"
+    workbook.active.append(["id"])
+    workbook.active.append(["001"])
+    workbook.create_sheet("Notes").append(["note"])
+    source = BytesIO()
+    workbook.save(source)
+    workspace = tmp_path / "workspace"
+    options = {"selections": ["Orders"], "column_types_by_selection": {"Orders": {"id": "text"}}}
+    with TestClient(create_app(workspace)) as client:
+        upload = payload(client.post("/api/uploads", files={"file": ("batch.xlsx", source.getvalue())}))
+        commit = f"/api/uploads/{upload['token']}/commit-sheets?keep_staged=true"
+        dataset = payload(client.post(commit, json=options))["datasets"][0]
+
+    legacy = sha256(json.dumps({"id": "text"}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    with sqlite3.connect(workspace / "catalog.sqlite3") as db:
+        db.execute("UPDATE import_receipts SET fingerprint=? WHERE token=?", (legacy, upload['token']))
+
+    with TestClient(create_app(workspace)) as client:
+        result = payload(client.post(commit, json=options | {"infer_types": False}))
+        assert result["datasets"] == [] and "earlier version" in result["failures"][0]["error"]
+        status = payload(client.post("/api/uploads/status", json={"tokens": [upload["token"]]}))[upload["token"]]
+        assert status["sheets_committed"] == ["Orders"] and status["datasets"] == [dataset]
+        assert len(payload(client.get("/api/datasets"))) == 1
 
 
 def test_quality_rule_sets_keep_versioned_reusable_configurations(tmp_path):
@@ -2044,6 +2613,51 @@ def test_cli_pipeline_and_chart_aggregates(tmp_path):
     assert analyze(frame, {"mode": "boxplot", "y": "amount"})["rows"][0]["median"] == 999.5
 
 
+def test_deliveries_retain_accepted_import_findings_with_lineage_scope(tmp_path):
+    source = b'order_id,label\n001, x \n'
+    expected = {'items': [{'kind': 'numeric_representation', 'column': 'order_id', 'count': 1}], 'omitted': 0}
+    root = tmp_path / 'workspace'
+    with TestClient(create_app(root)) as client:
+        staged = payload(client.post('/api/uploads', files={'file': ('orders.csv', source)}))
+        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json={'accept_representation_change': True}))
+        path = f"/api/datasets/{dataset['id']}"
+        clean = {'revision': 0, 'step': {'op': 'trim', 'column': 'label'}}
+        preview = payload(client.post(path + '/clean', json=clean))
+        changed = payload(client.post(path + '/clean', json=clean | {'preview': False,
+            'input_versions': preview['input_versions'], 'preview_token': preview['preview_token']}))['dataset']
+        assert changed['revision'] == 1
+        Workspace(root).prune_history(0, dataset['id'], lambda versions: None)
+        request = {'revision': 1, 'steps': [], 'options': {'version': 1}}
+        preview = payload(client.post(path + '/pipeline', json=request))
+        task = payload(client.post(path + '/pipeline', json=request | {'preview': False,
+            'input_versions': preview['input_versions'], 'preview_token': preview['preview_token']}))
+        from time import monotonic, sleep
+        deadline = monotonic() + 5
+        while task['state'] not in {'succeeded', 'failed', 'cancelled'} and monotonic() < deadline:
+            sleep(0.01)
+            task = payload(client.get(f"/api/pipeline-jobs/{task['id']}"))
+        assert task['state'] == 'succeeded', task
+        downloaded = payload(client.post(f"/api/pipeline-jobs/{task['id']}/delivery"))
+        archive = client.get('/api/convert/downloads/' + downloaded['download_token'])
+        with ZipFile(BytesIO(archive.content)) as package:
+            manifest = json.loads(package.read('manifest.json'))
+        origin = manifest['inputs'][0]['original_import']
+        assert origin['scope'] == 'root_import_only' and origin['sha256'] == sha256(source).hexdigest()
+        assert origin['representation_changes_accepted'] is True and origin['accepted_import_findings'] == expected
+        verification = payload(client.post('/api/deliveries/verify', files={'file': ('delivery.zip', archive.content, 'application/zip')}))
+        assert verification['manifest']['inputs'][0]['original_import'] == origin
+
+    (tmp_path / 'orders.csv').write_bytes(source)
+    template = tmp_path / 'pipeline.json'
+    template.write_text(json.dumps({'version': 1, 'input': 'orders.csv', 'input_options': {'allow_invalid': True}, 'steps': []}))
+    delivery = tmp_path / 'delivery.zip'
+    run = CliRunner().invoke(app, ['run', str(template), '--delivery', str(delivery)])
+    assert run.exit_code == 0, run.output
+    with ZipFile(delivery) as package:
+        manifest = json.loads(package.read('manifest.json'))
+    assert manifest['inputs'][0]['accepted_import_findings'] == expected
+
+
 def test_delivery_verifies_a_real_cli_archive_and_rejects_mismatches(tmp_path):
     from pathlib import Path
 
@@ -2301,6 +2915,7 @@ def test_conversion_budgets_members_and_zip_and_sends_native_download(tmp_path, 
         assert not list(scratch.glob("datakit-conversion-export-*"))
 
     # Simulate a process exit after a conversion was registered but before it could finish.
+    workspace.commit(first['id'], first['revision'], pl.DataFrame({'id': [99]}), {'op': 'edit'})
     interrupted_id = 'd' * 32
     workspace.save_pipeline_task({
         'id': interrupted_id, 'kind': 'conversion', 'dataset': first['id'], 'revision': 0, 'state': 'running',
@@ -2311,9 +2926,175 @@ def test_conversion_budgets_members_and_zip_and_sends_native_download(tmp_path, 
         assert listed[success_id]['conversion_filename'] == receipt['filename']
         recovered = payload(client.get('/api/jobs/' + success_id))
         assert recovered['result']['conversion_receipt'] == {key: value for key, value in receipt.items() if key != 'download_token'}
+        restored = payload(client.post('/api/jobs/' + success_id + '/conversion-download'))
+        restored_file = client.get('/api/convert/downloads/' + restored['download_token'])
+        with ZipFile(BytesIO(restored_file.content)) as archive:
+            assert archive.namelist() == names
+            assert [archive.read(name) for name in names] == [b'id\n1\n', b'id\n2\n']
+        legacy = workspace.pipeline_task(success_id)
+        for item in legacy['result']['conversion_receipt']['manifest']['files']:
+            item.pop('field_schema', None)
+        workspace.save_pipeline_task(legacy)
+        legacy_download = payload(client.post('/api/jobs/' + success_id + '/conversion-download'))
+        assert client.get('/api/convert/downloads/' + legacy_download['download_token']).is_success
+        original_export = api_module.export_file
+
+        def changed_export(*args, **kwargs):
+            original_export(*args, **kwargs)
+            with args[1].open('ab') as output:
+                output.write(b'changed')
+
+        monkeypatch.setattr(api_module, 'export_file', changed_export)
+        mismatch = client.post('/api/jobs/' + success_id + '/conversion-download')
+        assert mismatch.status_code == 400 and 'differs from the original receipt' in mismatch.json()['detail']
+        assert not list(scratch.glob('datakit-conversion-export-*'))
         interrupted = payload(client.get('/api/jobs/' + interrupted_id))
         assert interrupted['state'] == 'failed' and interrupted['phase'] == 'interrupted'
         assert interrupted['result'] is None and 'Preview and export it again' in interrupted['error']
+
+
+def test_xlsx_conversion_recovers_original_members_after_restart(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from openpyxl import load_workbook
+
+    class RecordedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2001, 2, 3, 4, 5, 6, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(api_module, 'datetime', RecordedClock)
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    source = workspace.add('orders.csv', pl.DataFrame({'order': ['001', '002'], 'amount': [12, 35]}))
+    options = {'ids': [source['id']], 'format': 'xlsx', 'split_rows': 1}
+    with TestClient(create_app(root)) as client:
+        preview = payload(client.post('/api/convert/preview', json=options))
+        receipt = payload(client.post('/api/convert', json=options | {
+            'input_versions': preview['input_versions'], 'preview_token': preview['preview_token'],
+            'delivery': 'download', 'operation_id': 'e' * 32,
+        }))
+        assert receipt['manifest']['xlsx_timestamp'] == '2001-02-03T04:05:06+00:00'
+        downloaded = client.get('/api/convert/downloads/' + receipt['download_token'])
+        with ZipFile(BytesIO(downloaded.content)) as package:
+            original = {name: package.read(name) for name in package.namelist()}
+        for content in original.values():
+            with ZipFile(BytesIO(content)) as workbook:
+                assert all(item.date_time == (2001, 2, 3, 4, 5, 6) for item in workbook.infolist())
+                assert b'2001-02-03T04:05:06Z' in workbook.read('docProps/core.xml')
+        actual_rows = []
+        for content in original.values():
+            workbook = load_workbook(BytesIO(content), read_only=True)
+            try:
+                actual_rows.extend(list(workbook.active.values)[1:])
+            finally:
+                workbook.close()
+        assert actual_rows == [('001', 12), ('002', 35)]
+
+    workspace.commit(source['id'], source['revision'], pl.DataFrame({'order': ['changed'], 'amount': [0]}), {'op': 'edit'})
+    with TestClient(create_app(root)) as client:
+        recovered = payload(client.post('/api/jobs/' + 'e' * 32 + '/conversion-download'))
+        download = client.get('/api/convert/downloads/' + recovered['download_token'])
+        with ZipFile(BytesIO(download.content)) as package:
+            assert {name: package.read(name) for name in package.namelist()} == original
+
+
+def test_conversion_receipt_verifies_single_xlsx_and_split_zip(tmp_path):
+    from datakit.conversion_receipt import read_conversion_receipt, verify_conversion_export
+
+    root = tmp_path / 'workspace'
+    source = Workspace(root).add('orders.csv', pl.DataFrame({'id': ['001', '002'], 'amount': [12, 35]}))
+    with TestClient(create_app(root)) as client:
+        for index, options in enumerate(({'format': 'xlsx'}, {'format': 'csv', 'split_rows': 1})):
+            options = {'ids': [source['id']], **options}
+            preview = payload(client.post('/api/convert/preview', json=options))
+            receipt = payload(client.post('/api/convert', json=options | {
+                'input_versions': preview['input_versions'], 'preview_token': preview['preview_token'],
+                'delivery': 'download', 'operation_id': str(index + 1) * 32,
+            }))
+            raw = client.get('/api/convert/downloads/' + receipt['download_token']).content
+            receipt_json = json.dumps(receipt)
+            verified = payload(client.post('/api/conversion-exports/verify', data={'receipt_json': receipt_json},
+                                           files={'file': (receipt['filename'], raw)}))
+            assert verified['matched'] and len(verified['files']) == len(receipt['manifest']['files'])
+
+            output = tmp_path / receipt['filename']
+            output.write_bytes(raw)
+            receipt_path = tmp_path / f'receipt-{index}.json'
+            receipt_path.write_text(receipt_json)
+            command = CliRunner().invoke(app, ['verify-conversion-export', str(output), '--receipt', str(receipt_path)])
+            assert command.exit_code == 0 and json.loads(command.stdout)['matched']
+            if index == 1:
+                with ZipFile(BytesIO(raw)) as original:
+                    names = original.namelist()
+                    changed = BytesIO()
+                    with ZipFile(changed, 'w') as altered:
+                        altered.writestr(names[0], original.read(names[0]) + b'x')
+                        altered.writestr('extra.csv', b'extra')
+                mismatch = payload(client.post('/api/conversion-exports/verify', data={'receipt_json': receipt_json},
+                                               files={'file': ('altered.zip', changed.getvalue())}))
+                assert not mismatch['matched'] and not mismatch['files'][0]['matched']
+                assert mismatch['missing'] == [names[1]] and mismatch['unexpected'] == ['extra.csv']
+                output.write_bytes(changed.getvalue())
+                command = CliRunner().invoke(app, ['verify-conversion-export', str(output), '--receipt', str(receipt_path)])
+                assert command.exit_code == 3 and not json.loads(command.stdout)['matched']
+
+                duplicate = BytesIO()
+                with ZipFile(duplicate, 'w') as archive:
+                    archive.writestr(names[0], b'a')
+                    with pytest.warns(UserWarning):
+                        archive.writestr(names[0], b'b')
+                with pytest.raises(ValueError, match='unique regular'):
+                    verify_conversion_export(BytesIO(duplicate.getvalue()), receipt)
+                with pytest.raises(ValueError, match='valid conversion receipt'):
+                    read_conversion_receipt('{"manifest":{},"manifest":{}}')
+
+
+@pytest.mark.parametrize('kind', ['csv', 'tsv', 'xlsx', 'json', 'jsonl', 'parquet'])
+def test_conversion_receipt_checks_serialized_counts(tmp_path, kind):
+    from datakit.conversion_receipt import verify_conversion_export
+
+    frame = pl.DataFrame({'id': ['001', '002'], 'amount': [12, 35]})
+    output = tmp_path / f'orders.{kind}'
+    settings = {'format': kind, 'encoding': 'utf-16' if kind in {'csv', 'tsv'} else 'utf-8',
+                'delimiter': '|' if kind in {'csv', 'tsv'} else None}
+    export_file(frame, output, **settings, allow_lossy=True)
+    raw = output.read_bytes()
+    member = {'name': output.name, 'rows': 2, 'columns': 2, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest(),
+              'field_schema': [{'name': name, 'type': str(dtype)} for name, dtype in frame.schema.items()]}
+    receipt = {'filename': output.name, 'manifest': {'schema_version': 1, 'settings': settings, 'files': [member]}}
+    checked = verify_conversion_export(BytesIO(raw), receipt)
+    assert checked['matched'] and checked['files'][0]['structure']['field_names'] == 'matched'
+    assert checked['files'][0]['structure']['field_types'] == ('matched' if kind == 'parquet' else 'declared_only')
+    for key, changed in [('rows', 3), ('columns', 3)]:
+        mismatched = member | {key: changed}
+        if key == 'columns':
+            mismatched = {name: value for name, value in mismatched.items() if name != 'field_schema'}
+        altered = receipt | {'manifest': receipt['manifest'] | {'files': [mismatched]}}
+        result = verify_conversion_export(BytesIO(raw), altered)
+        assert not result['matched'] and result['files'][0]['structure']['status'] == 'different'
+    changed_schema = [member['field_schema'][0] | {'name': 'different'}, member['field_schema'][1]]
+    altered = receipt | {'manifest': receipt['manifest'] | {'files': [member | {'field_schema': changed_schema}]}}
+    assert not verify_conversion_export(BytesIO(raw), altered)['matched']
+    if kind == 'parquet':
+        changed_schema = [member['field_schema'][0] | {'type': 'Int64'}, member['field_schema'][1]]
+        altered = receipt | {'manifest': receipt['manifest'] | {'files': [member | {'field_schema': changed_schema}]}}
+        assert not verify_conversion_export(BytesIO(raw), altered)['matched']
+    legacy = {key: value for key, value in member.items() if key != 'field_schema'}
+    old = receipt | {'manifest': receipt['manifest'] | {'files': [legacy]}}
+    result = verify_conversion_export(BytesIO(raw), old)
+    assert result['matched'] and result['files'][0]['structure']['field_names'] == 'count_matched'
+
+
+def test_empty_json_conversion_marks_field_count_unavailable(tmp_path):
+    from datakit.conversion_receipt import verify_conversion_export
+
+    output = tmp_path / 'empty.json'
+    export_file(pl.DataFrame(schema={'id': pl.String}), output, allow_lossy=True)
+    raw = output.read_bytes()
+    receipt = {'filename': output.name, 'manifest': {'schema_version': 1, 'settings': {'format': 'json'},
+        'files': [{'name': output.name, 'rows': 0, 'columns': 1, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]}}
+    result = verify_conversion_export(BytesIO(raw), receipt)
+    assert result['matched'] and result['files'][0]['structure']['field_names'] == 'not_serialized'
 
 
 def test_conversion_preview_matches_merged_split_download(tmp_path):
@@ -2348,7 +3129,8 @@ def test_conversion_preview_matches_merged_split_download(tmp_path):
             assert archive.read(archive.namelist()[0]).decode().splitlines() == ["id", "1", "2"]
             for planned, written in zip(preview['files'], manifest['files'], strict=True):
                 member = archive.read(written['name'])
-                assert written == planned | {'bytes': len(member), 'sha256': sha256(member).hexdigest()}
+                assert {key: value for key, value in written.items() if key != 'field_schema'} == planned | {'bytes': len(member), 'sha256': sha256(member).hexdigest()}
+                assert [field['name'] for field in written['field_schema']] == ['id']
         workspace = Workspace(tmp_path / "workspace")
         record = workspace.get(identifiers[0])
         changed = workspace.frame(record["id"], record["revision"]).with_columns(pl.lit("changed").alias("id"))
@@ -2613,7 +3395,7 @@ def test_quality_report_reproduces_saved_rules_and_original_file_line(tmp_path):
     rules = template['rules']
     with TestClient(create_app(tmp_path / 'workspace')) as client:
         staged = payload(client.post('/api/uploads', files={'file': (original.name, original.read_bytes())}))
-        imported = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=template['input_options']))
+        imported = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=template['input_options'] | {'accept_invalid': True}))
         route = f"/api/datasets/{imported['id']}"
         saved = payload(client.post('/api/quality-rule-sets', json={
             'name': 'Order review', 'dataset_id': imported['id'], 'revision': 0, 'rules': rules, 'weights': {},
@@ -2701,6 +3483,101 @@ def test_sql_export_preserves_duplicate_column_values_and_safe_text(tmp_path):
     with pytest.raises(ValueError, match="file limit"):
         export_query_csv({}, "SELECT '多字节' AS value", limited, max_bytes=12)
     assert not limited.exists()
+
+
+def test_sql_preview_csv_preserves_nested_large_integer_types(tmp_path):
+    import csv
+    from io import StringIO
+
+    statement = "SELECT [9007199254740993::BIGINT, 4::BIGINT] AS numbers, {'id': 9007199254740993::BIGINT} AS record"
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        preview = payload(client.post('/api/sql', json={'sql': statement}))
+        assert preview['rows'][0]['numbers'][0] == '9007199254740993'
+        overrides = preview['csv_overrides'][0]
+        assert json.loads(overrides['numbers']) == [9007199254740993, 4]
+        assert json.loads(overrides['record']) == {'id': 9007199254740993}
+        exported = client.post('/api/sql/export', json={'sql': statement, 'sources': preview['sources']})
+        assert exported.is_success
+        rows = list(csv.DictReader(StringIO(exported.text)))
+        assert json.loads(rows[0]['numbers']) == json.loads(overrides['numbers'])
+        assert json.loads(rows[0]['record']) == json.loads(overrides['record'])
+
+
+def test_sql_preview_csv_retains_float_spelling_and_matches_boolean_export(tmp_path):
+    import csv
+    from io import StringIO
+
+    statement = 'SELECT 1.0::DOUBLE AS integral, -0.0::DOUBLE AS negative_zero, 1e20::DOUBLE AS large, true AS approved'
+    with TestClient(create_app(tmp_path / 'workspace')) as client:
+        preview = payload(client.post('/api/sql', json={'sql': statement}))
+        overrides = preview['csv_overrides'][0]
+        assert overrides['integral'] == '1.0'
+        assert overrides['negative_zero'] == '-0.0'
+        exported = client.post('/api/sql/export', json={'sql': statement, 'sources': preview['sources']})
+        assert exported.is_success
+        row, = csv.DictReader(StringIO(exported.text))
+        assert all(row[name] == overrides[name] for name in ('integral', 'negative_zero', 'large'))
+        assert row['approved'] == 'true' and preview['rows'][0]['approved'] is True
+
+
+def test_sql_guards_nanosecond_duration_and_timezone_inputs_before_comparison(tmp_path):
+    import pyarrow as pa
+    from datakit.query import _submicrosecond_fields, query
+
+    nested = pa.schema([pa.field('items', pa.list_(pa.struct([
+        pa.field('duration', pa.duration('ns')), pa.field('timestamp', pa.timestamp('ns', tz='UTC')),
+        pa.field('safe', pa.timestamp('ns')),
+    ])))])
+    assert _submicrosecond_fields(nested) == ['items[].duration', 'items[].timestamp']
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    frame = pl.DataFrame({'id': [1], 'span': pl.Series([1], dtype=pl.Int64).cast(pl.Duration('ns')),
+                          'stamp': pl.Series([1], dtype=pl.Int64).cast(pl.Datetime('ns', 'UTC'))}).with_columns(
+                              pl.struct('id', 'span').alias('nested'))
+    risky = workspace.add('risky.parquet', frame)
+    safe = workspace.add('safe.parquet', pl.DataFrame({'id': [2]}))
+    statement = f"SELECT span = INTERVAL 0 SECOND AS zero_span, stamp = TIMESTAMPTZ '1970-01-01 00:00:00+00' AS epoch FROM {risky['alias']}"
+    with TestClient(create_app(root)) as client:
+        blocked = client.post('/api/sql', json={'sql': statement})
+        assert blocked.status_code == 400 and f"{risky['alias']}.span" in blocked.json()['detail']
+        assert f"{risky['alias']}.stamp" in blocked.json()['detail']
+        assert client.post('/api/sql', json={'sql': f"SELECT id FROM {risky['alias']}"}).status_code == 400
+        assert payload(client.post('/api/sql', json={'sql': f"SELECT id FROM {safe['alias']}"}))['rows'] == [{'id': 2}]
+        approved = payload(client.post('/api/sql', json={'sql': statement, 'allow_submicrosecond_loss': True}))
+        assert approved['rows'] == [{'zero_span': True, 'epoch': True}]  # DuckDB rounded both 1 ns inputs.
+        export = {'sql': statement, 'sources': approved['sources']}
+        assert client.post('/api/sql/export', json=export).status_code == 400
+        assert client.post('/api/sql/export', json=export | {'allow_submicrosecond_loss': True}).is_success
+        assert client.post('/api/sql', json={'sql': statement, 'allow_submicrosecond_loss': 'yes'}).status_code == 400
+        raw_interval = client.post('/api/sql', json={'sql': f"SELECT span FROM {risky['alias']}", 'allow_submicrosecond_loss': True})
+        assert raw_interval.status_code == 400 and 'Cast them to text' in raw_interval.json()['detail']
+        as_text = client.post('/api/sql', json={'sql': f"SELECT CAST(span AS VARCHAR) AS span FROM {risky['alias']}", 'allow_submicrosecond_loss': True})
+        assert as_text.is_success
+        assert client.post('/api/sql', json={'sql': statement, 'save': True, 'save_token': approved['save_token']}).status_code == 409
+        saved = payload(client.post('/api/sql', json={'sql': statement, 'save': True, 'save_token': approved['save_token'], 'allow_submicrosecond_loss': True}))
+        assert saved['dataset']['rows'] == 1
+        approved_history = payload(client.get(f"/api/datasets/{saved['dataset']['id']}/history"))['steps'][0]['sql_query']
+        assert approved_history['allow_submicrosecond_loss'] is True
+        assert approved_history['query_sha256'] == sha256(statement.encode()).hexdigest() and 'sql' not in approved_history
+        safe_query = f"SELECT * FROM {risky['alias']}"
+        excluded = payload(client.post('/api/sql', json={'sql': safe_query, 'exclude_submicrosecond_fields': True}))
+        assert excluded['rows'] == [{'id': 1}]
+        assert excluded['excluded_fields'] == [{'alias': risky['alias'], 'fields': ['span', 'stamp', 'nested'], 'omitted': 0, 'names_truncated': False}]
+        blocked_field = client.post('/api/sql', json={'sql': statement, 'exclude_submicrosecond_fields': True})
+        assert blocked_field.status_code == 400
+        assert client.post('/api/sql', json={'sql': safe_query, 'save': True, 'save_token': excluded['save_token']}).status_code == 409
+        saved_safe = payload(client.post('/api/sql', json={'sql': safe_query, 'save': True, 'save_token': excluded['save_token'], 'exclude_submicrosecond_fields': True}))['dataset']
+        assert saved_safe['rows'] == 1
+        safe_history = payload(client.get(f"/api/datasets/{saved_safe['id']}/history"))['steps'][0]['sql_query']
+        assert safe_history['excluded_fields'] == excluded['excluded_fields'] and not safe_history['allow_submicrosecond_loss']
+        assert safe_history['inputs'][0]['id'] == risky['id'] and safe_history['inputs'][0]['revision'] == 0
+        export_safe = client.post('/api/sql/export', json={'sql': safe_query, 'sources': excluded['sources'], 'exclude_submicrosecond_fields': True})
+        assert export_safe.is_success and export_safe.text.splitlines() == ['id', '1']
+        assert client.post('/api/sql', json={'sql': safe_query, 'allow_submicrosecond_loss': True, 'exclude_submicrosecond_fields': True}).status_code == 400
+    with pytest.raises(ValueError, match='sub-microsecond precision'):
+        query({'risky': frame}, 'SELECT id FROM risky')
+    assert query({'risky': frame}, 'SELECT id FROM risky', allow_submicrosecond_loss=True)['id'].to_list() == [1]
+    assert query({'risky': frame}, 'SELECT * FROM risky', exclude_submicrosecond_fields=True).columns == ['id']
 
 
 def test_sql_reads_a_pinned_parquet_snapshot_without_materializing_input(tmp_path, monkeypatch):
@@ -2872,6 +3749,273 @@ def test_sql_full_export_is_bounded_and_pinned_to_preview_sources(tmp_path):
             "input_versions": preview["input_versions"], "preview_token": preview["preview_token"],
         }))
         assert client.post("/api/sql/export", json={"sql": statement, "sources": sql_preview["sources"]}).status_code == 409
+
+
+def test_workspace_backup_includes_committed_catalog_wal(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    workspace.add('orders.csv', pl.DataFrame({'id': [1]}))
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        assert db.execute('PRAGMA journal_mode=WAL').fetchone()[0].lower() == 'wal'
+        db.execute('PRAGMA wal_autocheckpoint=0')
+        db.execute("INSERT INTO quality_rule_sets(id,name,current_version) VALUES ('wal-rule','WAL rule',1)")
+        db.execute("INSERT INTO quality_rule_versions(set_id,version,rules,weights,created_at) VALUES ('wal-rule',1,'[]','{}',1)")
+        db.commit()
+        assert (root / 'catalog.sqlite3-wal').stat().st_size > 0
+        archive = tmp_path / 'wal-backup.zip'
+        workspace.backup(archive)
+        restored_root = tmp_path / 'restored'
+        Workspace.restore(archive, restored_root)
+        assert Workspace(restored_root).quality_rule_set('wal-rule')['name'] == 'WAL rule'
+
+
+def test_backup_rejects_snapshot_changed_between_hash_and_copy(tmp_path, monkeypatch):
+    from datakit.store import SnapshotUnavailable
+
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': list(range(100))}))
+    snapshot = next(root.glob(f"{dataset['id']}-*.parquet"))
+    original = snapshot.read_bytes()
+    original_sha = workspace._sha256
+    changed = [False]
+
+    def mutate_after_hash(path, check_cancel=None):
+        checksum = original_sha(path, check_cancel)
+        if path == snapshot and not changed[0]:
+            content = bytearray(original)
+            content[10] ^= 1
+            snapshot.write_bytes(content)
+            changed[0] = True
+        return checksum
+
+    monkeypatch.setattr(workspace, '_sha256', mutate_after_hash)
+    destination = tmp_path / 'backup.zip'
+    with pytest.raises(SnapshotUnavailable, match='changed while being written'):
+        workspace.backup(destination)
+    assert not destination.exists() and not list(tmp_path.glob('.backup.zip.*.partial'))
+
+
+def test_prepared_workspace_backup_download_and_cancellation(tmp_path, monkeypatch):
+    import datakit.downloads as downloads_module
+    import datakit.store as store_module
+    import os
+
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    source = workspace.add('orders.csv', pl.DataFrame({'id': [1, 2], 'value': ['a', 'b']}))
+    current = [1000.0]
+    monkeypatch.setattr(downloads_module, 'monotonic', lambda: current[0])
+    with TestClient(create_app(root)) as client:
+        prepared = payload(client.post('/api/workspace/backups'))
+        assert prepared['datasets'] == 1 and prepared['versions'] == 1
+        assert client.post('/api/workspace/backups').status_code == 429
+        url = '/api/workspace/backups/' + prepared['download_token']
+        response = client.get(url)
+        assert response.is_success and len(response.content) == prepared['bytes']
+        assert sha256(response.content).hexdigest() == prepared['sha256']
+        assert client.get(url).status_code == 404
+        archive = tmp_path / 'backup.zip'
+        archive.write_bytes(response.content)
+        restored_root = tmp_path / 'restored'
+        Workspace.restore(archive, restored_root)
+        assert Workspace(restored_root).frame(source['id']).to_dicts() == [{'id': 1, 'value': 'a'}, {'id': 2, 'value': 'b'}]
+
+        expiring = payload(client.post('/api/workspace/backups'))
+        current[0] += api_module.DOWNLOAD_TTL + 1
+        assert client.get('/api/workspace/backups/' + expiring['download_token']).status_code == 404
+        discarded = payload(client.post('/api/workspace/backups'))
+        assert client.delete('/api/workspace/backups/' + discarded['download_token']).status_code == 204
+        assert client.get('/api/workspace/backups/' + discarded['download_token']).status_code == 404
+
+    cancelled = tmp_path / 'cancelled.zip'
+    calls = [0]
+    def stop_during_copy():
+        calls[0] += 1
+        if calls[0] >= 6:
+            raise InterruptedError('cancelled')
+    with pytest.raises(InterruptedError):
+        workspace.backup(cancelled, check_cancel=stop_during_copy)
+    assert not cancelled.exists() and not list(tmp_path.glob('.cancelled.zip.*.partial'))
+    oversized = tmp_path / 'oversized.zip'
+    with monkeypatch.context() as limited:
+        limited.setattr(store_module, 'MAX_WORKSPACE_BACKUP_BYTES', len(response.content) - 1)
+        with pytest.raises(ValueError, match='restore size or file-count limit'):
+            workspace.backup(oversized)
+    assert not oversized.exists() and not list(tmp_path.glob('.oversized.zip.*.partial'))
+    workspace.add('larger.parquet', pl.DataFrame({'value': [os.urandom(100_000)]}))
+    with monkeypatch.context() as limited:
+        limited.setattr(store_module, 'MAX_WORKSPACE_BACKUP_BYTES', len(response.content) + 4096)
+        restored = workspace.restore_in_place(archive)
+    assert restored['safety_backup_kind'] == 'workspace_directory'
+    assert len(Workspace(Path(restored['safety_backup'])).list()) == 2
+    assert len(Workspace(root).list()) == 1
+
+
+def test_verify_workspace_backup_without_replacing_workspace(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': [1, 2]}))
+    archive = tmp_path / 'backup.zip'
+    receipt = workspace.backup(archive)
+    current = workspace.commit(dataset['id'], dataset['revision'], pl.DataFrame({'id': [3]}), {'op': 'edit'})
+    checksum = receipt['sha256']
+    result = Workspace.verify_backup(archive, scratch_root=tmp_path, expected_sha256=checksum.upper())
+    assert result['verified'] and result['expected_sha256_matched'] and result['datasets'] == 1 and result['versions'] == 1
+    assert result['recorded_snapshot_checksums'] == 1 and result['unrecorded_snapshot_checksums'] == 0
+    assert result['snapshot_data'] == 'not_checked'
+    deep_result = Workspace.verify_backup(archive, scratch_root=tmp_path, deep=True)
+    assert deep_result['snapshot_data'] == 'readable' and deep_result['snapshots_read'] == 1
+    assert result['sha256'] == checksum and workspace.frame(dataset['id'], current['revision']).item() == 3
+    assert not list(tmp_path.glob('datakit-verify-backup-*'))
+
+    cli = CliRunner().invoke(app, ['verify-backup', str(archive), '--scratch', str(tmp_path), '--expected-sha256', checksum, '--deep'])
+    assert cli.exit_code == 0 and json.loads(cli.stdout)['snapshot_data'] == 'readable'
+    cli = CliRunner().invoke(app, ['verify-backup', str(archive), '--expected-sha256', '0' * 64])
+    assert cli.exit_code == 2 and 'does not match' in cli.stderr
+    with TestClient(create_app(root)) as client:
+        verified = payload(client.post('/api/workspace/backups/verify', data={'expected_sha256': checksum, 'deep': 'true'},
+                                       files={'file': ('backup.zip', archive.read_bytes())}))
+        assert verified['sha256'] == checksum and verified['expected_sha256_matched'] and verified['snapshot_data'] == 'readable'
+        rejected = client.post('/api/workspace/backups/verify', data={'expected_sha256': '0' * 64},
+                               files={'file': ('backup.zip', archive.read_bytes())})
+        assert rejected.status_code == 400 and 'does not match' in rejected.json()['detail']
+        damaged = BytesIO()
+        with ZipFile(archive) as original, ZipFile(damaged, 'w') as changed:
+            for name in original.namelist():
+                content = original.read(name)
+                if name.endswith('.parquet'):
+                    content = b'X' + content[1:]
+                changed.writestr(name, content)
+        rejected = client.post('/api/workspace/backups/verify', files={'file': ('damaged.zip', damaged.getvalue())})
+        assert rejected.status_code == 400 and 'checksum' in rejected.json()['detail']
+        invalid_catalog = BytesIO()
+        with ZipFile(archive) as original, ZipFile(invalid_catalog, 'w') as changed:
+            manifest = json.loads(original.read('manifest.json'))
+            catalog = b'not a sqlite database'
+            manifest['catalog'].update(size=len(catalog), sha256=sha256(catalog).hexdigest())
+            for name in original.namelist():
+                content = catalog if name == 'catalog.sqlite3' else json.dumps(manifest).encode() if name == 'manifest.json' else original.read(name)
+                changed.writestr(name, content)
+        rejected = client.post('/api/workspace/backups/verify', files={'file': ('invalid.zip', invalid_catalog.getvalue())})
+        assert rejected.status_code == 400 and 'corrupt or incomplete' in rejected.json()['detail']
+        assert payload(client.get('/api/datasets'))[0]['revision'] == current['revision']
+
+    def cancel_after_staging():
+        if list(tmp_path.glob('datakit-verify-backup-*')):
+            raise InterruptedError('cancelled')
+    with pytest.raises(InterruptedError):
+        Workspace.verify_backup(archive, scratch_root=tmp_path, check_cancel=cancel_after_staging)
+    assert not list(tmp_path.glob('datakit-verify-backup-*'))
+
+
+def test_deep_backup_verification_detects_corruption_before_backup(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from datakit.store import SnapshotUnavailable
+
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': list(range(1000))}))
+    snapshot = next(root.glob(f"{dataset['id']}-*.parquet"))
+    pq.write_table(pa.table({'id': pa.array(list(range(1000)), type=pa.int64())}), snapshot,
+                   compression='NONE', use_dictionary=False, write_page_checksum=True)
+    column = pq.ParquetFile(snapshot).metadata.row_group(0).column(0)
+    content = bytearray(snapshot.read_bytes())
+    content[column.data_page_offset + column.total_compressed_size - 4] ^= 1
+    snapshot.write_bytes(content)
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        db.execute('UPDATE versions SET snapshot_sha256=NULL WHERE dataset=?', (dataset['id'],))
+    archive = tmp_path / 'corrupt-before-backup.zip'
+    workspace.backup(archive)
+    shallow = Workspace.verify_backup(archive)
+    assert shallow['snapshot_data'] == 'not_checked' and shallow['unrecorded_snapshot_checksums'] == 1
+    with pytest.raises(SnapshotUnavailable, match='Snapshot data cannot be read'):
+        Workspace.verify_backup(archive, scratch_root=tmp_path, deep=True)
+    assert not list(tmp_path.glob('datakit-verify-backup-*'))
+    with TestClient(create_app(root)) as client:
+        rejected = client.post('/api/workspace/backups/verify', data={'deep': 'true'},
+                               files={'file': ('backup.zip', archive.read_bytes())})
+        assert rejected.status_code == 400 and 'Snapshot data cannot be read' in rejected.json()['detail']
+
+
+def test_deep_backup_verification_reads_nested_and_dotted_fields(tmp_path):
+    workspace = Workspace(tmp_path / 'workspace')
+    workspace.add('nested.parquet', pl.DataFrame({'a': [{'b': 1}, {'b': 2}], 'a.b': [3, 4], 'items': [[1, 2], []]}))
+    archive = tmp_path / 'nested.zip'
+    workspace.backup(archive)
+    result = Workspace.verify_backup(archive, scratch_root=tmp_path, deep=True)
+    assert result['snapshot_data'] == 'readable' and result['snapshots_read'] == 1
+
+
+def test_new_snapshot_checksum_rejects_preexisting_file_changes(tmp_path):
+    from datakit.store import SnapshotUnavailable
+
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    dataset = workspace.add('orders.csv', pl.DataFrame({'id': list(range(100))}))
+    snapshot = next(root.glob(f"{dataset['id']}-*.parquet"))
+    original = snapshot.read_bytes()
+    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+        recorded = db.execute('SELECT snapshot_sha256 FROM versions WHERE dataset=?', (dataset['id'],)).fetchone()[0]
+    assert recorded == sha256(original).hexdigest()
+    changed = bytearray(original)
+    changed[10] ^= 1
+    snapshot.write_bytes(changed)
+    archive = tmp_path / 'corrupt.zip'
+    with pytest.raises(SnapshotUnavailable, match='checksum differs'):
+        workspace.backup(archive)
+    assert not archive.exists() and snapshot.read_bytes() == changed
+    snapshot.write_bytes(original)
+    workspace.backup(archive)
+    result = Workspace.verify_backup(archive)
+    assert result['recorded_snapshot_checksums'] == 1 and result['unrecorded_snapshot_checksums'] == 0
+    altered_archive = tmp_path / 'altered.zip'
+    with ZipFile(archive) as source, ZipFile(altered_archive, 'w') as target:
+        manifest = json.loads(source.read('manifest.json'))
+        manifest['snapshots'][0]['sha256'] = sha256(changed).hexdigest()
+        for name in source.namelist():
+            content = bytes(changed) if name == snapshot.name else json.dumps(manifest).encode() if name == 'manifest.json' else source.read(name)
+            target.writestr(name, content)
+    with pytest.raises(ValueError, match='checksum differs from its recorded version'):
+        Workspace.verify_backup(altered_archive)
+
+
+def test_snapshot_reads_verify_and_invalidate_cached_checksums(tmp_path, monkeypatch):
+    from datakit.store import SnapshotUnavailable
+
+    root = tmp_path / 'workspace'
+    created = Workspace(root).add('orders.csv', pl.DataFrame({'id': [1, 2], 'value': ['a', 'b']}))
+    snapshot = next(root.glob(f"{created['id']}-*.parquet"))
+    original = snapshot.read_bytes()
+    workspace = Workspace(root)
+    opens = []
+    original_open = Path.open
+
+    def observe_open(path, *args, **kwargs):
+        if path == snapshot and args and args[0] == 'rb':
+            opens.append(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', observe_open)
+    assert workspace.frame(created['id']).height == 2
+    assert workspace.frame(created['id']).height == 2 and len(opens) == 1
+    changed = bytearray(original)
+    changed[10] ^= 1
+    snapshot.write_bytes(changed)
+    with pytest.raises(SnapshotUnavailable, match='checksum differs'):
+        workspace.frame(created['id'])
+    with pytest.raises(SnapshotUnavailable, match='checksum differs'):
+        with workspace.open_analysis_input(created['id']):
+            pass
+    assert len(opens) == 3
+    with TestClient(create_app(root)) as client:
+        rows = client.post(f"/api/datasets/{created['id']}/rows", json={'revision': created['revision']})
+        assert rows.status_code == 400 and 'checksum differs' in rows.json()['detail']
+        query = client.post('/api/sql', json={'sql': f"SELECT * FROM {created['alias']}"})
+        assert query.status_code == 400 and 'checksum differs' in query.json()['detail']
+    snapshot.write_bytes(original)
+    assert workspace.frame(created['id']).height == 2
 
 
 def test_workspace_backup_restore_verifies_and_retains_pre_restore_copy(tmp_path):
@@ -3258,6 +4402,41 @@ def test_workspace_history_cleanup_preserves_redo_and_resumes_unfinished_file_re
         assert workspace.frame(source_id).item() == 4
 
 
+def test_history_cleanup_warns_about_recovery_dependencies_and_invalidates_stale_plan(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    first = workspace.add('first.csv', pl.DataFrame({'id': [1], 'value': [1]}))
+    second = workspace.add('second.csv', pl.DataFrame({'id': [1], 'value': [2]}))
+    conversion_id, comparison_id, pipeline_id = ('a' * 32, 'b' * 32, 'c' * 32)
+    with TestClient(create_app(root)) as client:
+        options = {'ids': [first['id']], 'format': 'csv'}
+        preview = payload(client.post('/api/convert/preview', json=options))
+        payload(client.post('/api/convert', json=options | {'input_versions': preview['input_versions'],
+            'preview_token': preview['preview_token'], 'delivery': 'download', 'operation_id': conversion_id}))
+        payload(client.post('/api/compare/export', json={'old_id': first['id'], 'new_id': second['id'],
+            'keys': ['id'], 'operation_id': comparison_id, 'delivery': 'download'}))
+        updated = workspace.commit(first['id'], 0, pl.DataFrame({'id': [1], 'value': [3]}), {'op': 'edit'})
+        output = workspace.commit(first['id'], updated['revision'], pl.DataFrame({'id': [1], 'value': [4]}),
+                                  {'op': 'pipeline', 'task_id': pipeline_id, 'result_revision': 2})
+        workspace.save_pipeline_task({'id': pipeline_id, 'kind': 'pipeline', 'dataset': first['id'], 'revision': 1,
+            'state': 'succeeded', 'progress': 100, 'phase': 'complete', 'created_at': 1,
+            'input_versions': [], 'result': {'delivery_context': {}, 'dataset': output}})
+        workspace.commit(first['id'], output['revision'], pl.DataFrame({'id': [1], 'value': [5]}), {'op': 'edit'})
+        path = '/api/workspace/history/cleanup'
+        selection = {'dataset_id': first['id'], 'keep_undo': 0}
+        plan = payload(client.post(path + '/preview', json=selection))
+        assert plan['affected_task_count'] == 3
+        assert {(item['id'], item['kind']) for item in plan['affected_tasks']} == {
+            (conversion_id, 'conversion'), (comparison_id, 'comparison_export'), (pipeline_id, 'pipeline')}
+        extra = workspace.pipeline_task(conversion_id)
+        extra['id'] = 'd' * 32
+        workspace.save_pipeline_task(extra)
+        stale = client.post(path, json=selection | {'preview_token': plan['preview_token']})
+        assert stale.status_code == 409
+        updated_plan = payload(client.post(path + '/preview', json=selection))
+        assert updated_plan['affected_task_count'] == 4
+
+
 def test_workspace_restore_rejects_corrupt_archive_without_touching_target(tmp_path):
     root = tmp_path / "workspace"
     workspace = Workspace(root)
@@ -3334,6 +4513,24 @@ def test_compare_two_historical_snapshots_without_changing_current(tmp_path):
         assert client.post('/api/compare/export', json=options).status_code == 409
 
 
+def test_comparison_recovery_never_substitutes_replaced_history_position(tmp_path):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    initial = workspace.add('orders', pl.DataFrame({'id': ['001'], 'status': ['pending']}))
+    updated = workspace.commit(initial['id'], 0, pl.DataFrame({'id': ['001'], 'status': ['paid']}), {'op': 'edit'})
+    options = {'old_id': initial['id'], 'new_id': initial['id'], 'old_revision': updated['revision'],
+               'new_revision': updated['revision'], 'old_position': 0, 'keys': ['id'],
+               'operation_id': 'e' * 32, 'delivery': 'download'}
+    with TestClient(create_app(root)) as client:
+        prepared = payload(client.post('/api/compare/export', json=options))
+        original = client.get('/api/report-downloads/' + prepared['download_token']).content
+        undone = payload(client.post(f"/api/datasets/{initial['id']}/history/undo", json={'revision': updated['revision']}))
+        workspace.commit(initial['id'], undone['revision'], pl.DataFrame({'id': ['001'], 'status': ['refunded']}), {'op': 'edit'})
+        assert json.loads(original)['fields'][0]['new'] == 'paid'
+        response = client.post('/api/jobs/' + options['operation_id'] + '/comparison-download')
+        assert response.status_code == 400 and 'no longer retained' in response.json()['detail']
+
+
 def test_inspect_comparison_key_issue_in_historical_snapshot(tmp_path):
     root = tmp_path / 'workspace'
     workspace = Workspace(root)
@@ -3400,7 +4597,7 @@ def test_quality_issue_source_locations_require_matching_original_and_snapshot(t
     template = json.loads((fixtures / 'import_edge_cases.pipeline.json').read_text())
     with TestClient(create_app(tmp_path / 'workspace')) as client:
         staged = payload(client.post('/api/uploads', files={'file': (source.name, source.read_bytes())}))
-        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=template['input_options']))
+        dataset = payload(client.post(f"/api/uploads/{staged['token']}/commit", json=template['input_options'] | {'accept_invalid': True}))
         route = f"/api/datasets/{dataset['id']}"
         settings = {'revision': dataset['revision'], 'rules': template['rules']}
         report = payload(client.post(route + '/quality', json=settings))
@@ -3588,7 +4785,7 @@ def test_comparison_receipt_distinguishes_same_dataset_snapshots(tmp_path):
         assert [item['side'] for item in task['input_versions']] == ['old', 'new']
 
 
-def test_comparison_export_receipt_tracks_exact_prepared_file(tmp_path):
+def test_comparison_export_receipt_tracks_exact_prepared_file(tmp_path, monkeypatch):
     root = tmp_path / 'workspace'
     workspace = Workspace(root)
     old = workspace.add('old.csv', pl.DataFrame({'id': ['001', '002'], 'value': [1, 2]}))
@@ -3606,12 +4803,39 @@ def test_comparison_export_receipt_tracks_exact_prepared_file(tmp_path):
         assert task['comparison_export_file']['can_reproduce'] is False
         assert [item['snapshot_position'] for item in task['input_versions']] == [0, 0]
         receipt = payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_export_receipt']
+        assert len(receipt['input_reviews']) == 2 and 'input_review_sha256' in receipt
         assert receipt['sha256'] == prepared['sha256'] and receipt['bytes'] == len(exported.content)
         assert receipt['inputs']['old_revision'] == receipt['inputs']['new_revision'] == 0
         assert client.post('/api/compare/export', json=options).status_code == 409
+    legacy_task = workspace.pipeline_task(options['operation_id'])
+    references = legacy_task['result'].pop('comparison_snapshot_keys')
+    workspace.save_pipeline_task(legacy_task)
+    with TestClient(create_app(root)) as client:
+        legacy = payload(client.post('/api/jobs/' + options['operation_id'] + '/comparison-download'))
+        assert client.get('/api/report-downloads/' + legacy['download_token']).content == exported.content
+    legacy_task['result']['comparison_snapshot_keys'] = references
+    workspace.save_pipeline_task(legacy_task)
+    workspace.commit(old['id'], 0, pl.DataFrame({'id': ['001'], 'value': [999]}), {'op': 'edit'})
+    workspace.commit(new['id'], 0, pl.DataFrame({'id': ['001'], 'value': [888]}), {'op': 'edit'})
     with TestClient(create_app(root)) as client:
         assert payload(client.get('/api/jobs/' + options['operation_id']))['result']['comparison_export_receipt'] == receipt
         assert client.get('/api/report-downloads/' + prepared['download_token']).status_code == 404
+        recovery = '/api/jobs/' + options['operation_id'] + '/comparison-download'
+        restored = payload(client.post(recovery))
+        assert client.get('/api/report-downloads/' + restored['download_token']).content == exported.content
+        original = api_module.iter_diff_changes
+
+        def altered(*args, **kwargs):
+            for row in original(*args, **kwargs):
+                yield row | {'unexpected': True}
+
+        with monkeypatch.context() as patch:
+            patch.setattr(api_module, 'iter_diff_changes', altered)
+            response = client.post(recovery)
+            assert response.status_code == 400 and 'differs from the original receipt' in response.json()['detail']
+        workspace.prune_history(0, old['id'], lambda versions: None)
+        response = client.post(recovery)
+        assert response.status_code == 400 and 'no longer retained' in response.json()['detail']
 
 
 def test_interrupted_comparison_export_reports_retry(tmp_path):
@@ -3704,6 +4928,36 @@ def test_comparison_export_verification_honors_cancellation():
     assert stream.tell() == 1024 * 1024
 
 
+def test_comparison_review_size_fallback_does_not_remove_replay(tmp_path, monkeypatch):
+    root = tmp_path / 'workspace'
+    workspace = Workspace(root)
+    origin = {'name': 'source.csv', 'format': 'csv', 'sha256': 'a' * 64,
+              'representation_changes_accepted': True,
+              'accepted_import_findings': {'items': [{'kind': 'numeric_representation', 'column': 'code', 'count': 1}], 'omitted': 0}}
+    old = workspace.add('old.csv', pl.DataFrame({'id': [1], 'note': [' old ']}), provenance=origin)
+    old = workspace.commit(old['id'], 0, pl.DataFrame({'id': [1], 'note': ['old']}), {'op': 'trim', 'column': 'note'})
+    new = workspace.add('new.csv', pl.DataFrame({'id': [1], 'note': ['new']}), provenance=origin)
+    options = {'old_id': old['id'], 'new_id': new['id'], 'old_revision': old['revision'], 'new_revision': 0,
+               'keys': ['id'], 'operation_id': 'e' * 32, 'delivery': 'download'}
+    with TestClient(create_app(root)) as client:
+        preview_size = api_module.preview_json_size
+        with monkeypatch.context() as patch:
+            patch.setattr(api_module, 'preview_json_size', lambda value: api_module.MAX_COMPARISON_RECEIPT_BYTES + 1
+                          if isinstance(value, dict) and 'input_review_sha256' in value else preview_size(value))
+            prepared = payload(client.post('/api/compare/export', json=options))
+        assert client.get('/api/report-downloads/' + prepared['download_token']).is_success
+        receipt = payload(client.get('/api/jobs/' + options['operation_id'] + '/comparison-export-receipt'))
+        reviews = payload(client.get('/api/jobs/' + options['operation_id'] + '/comparison-input-reviews'))
+        assert 'replay' in receipt and 'input_review_sha256' not in receipt
+        assert reviews['input_reviews'][0]['root_import']['accepted_import_findings'] == origin['accepted_import_findings']
+        task = next(item for item in payload(client.get('/api/jobs')) if item['id'] == options['operation_id'])
+        assert task['comparison_export_file']['can_reproduce'] and task['has_comparison_input_reviews']
+        assert not task['comparison_input_reviews_bound']
+        response = client.post('/api/comparison-exports/verify-input-review',
+            files={'file': ('review.json', json.dumps(reviews).encode(), 'application/json')}, data={'receipt_json': json.dumps(receipt)})
+        assert response.status_code == 400 and 'does not record an input review digest' in response.text
+
+
 def test_reproduce_comparison_export_from_original_files(tmp_path):
     old_path = tmp_path / 'old.csv'; old_path.write_text('id,amount,status\n001,10.00,pending\n002,5.00,paid\n')
     new_path = tmp_path / 'new.csv'; new_path.write_text('id,amount,status\n001,10.01,paid\n003,7.50,paid\n')
@@ -3748,7 +5002,7 @@ def test_reproduce_comparison_export_from_original_files(tmp_path):
     assert legacy.exit_code == 2 and 'two original import snapshots' in legacy.stderr
 
 
-def test_reproduce_reviewed_monthly_comparison_with_frozen_customer_recipe(tmp_path):
+def test_reproduce_reviewed_monthly_comparison_with_frozen_customer_recipe(tmp_path, monkeypatch):
     from time import sleep
 
     base = Path(__file__).resolve().parents[1] / 'examples'
@@ -3811,10 +5065,19 @@ def test_reproduce_reviewed_monthly_comparison_with_frozen_customer_recipe(tmp_p
                    'column_tolerance_units': {'amount': 'USD'}, 'filters': [{'column': 'currency', 'op': 'eq', 'value': 'USD'}],
                    'numeric_tolerance_unit': 'items',
                    'operation_id': '4' * 32, 'delivery': 'download'}
-        prepared = payload(sender.post('/api/compare/export', json=options))
+        preview_size = api_module.preview_json_size
+        with monkeypatch.context() as patch:
+            patch.setattr(api_module, 'preview_json_size', lambda value: api_module.MAX_COMPARISON_RECEIPT_BYTES + 1
+                          if isinstance(value, dict) and 'input_reviews' in value else preview_size(value))
+            prepared = payload(sender.post('/api/compare/export', json=options))
         exported = sender.get('/api/report-downloads/' + prepared['download_token']).content
         receipt_response = sender.get('/api/jobs/' + options['operation_id'] + '/comparison-export-receipt')
         receipt = payload(receipt_response)
+        review_response = sender.get('/api/jobs/' + options['operation_id'] + '/comparison-input-reviews')
+        review_document = payload(review_response)
+        assert 'input_reviews' not in receipt and 'input_review_sha256' in receipt
+        assert {item['side']: item['root_import']['name'] for item in review_document['input_reviews']} == {'old': previous.name, 'new': current.name}
+        assert all(item['root_import']['scope'] == 'root_import_only' for item in review_document['input_reviews'])
         assert receipt['inputs']['column_tolerances'] == {'amount': '0.01'}
         assert receipt['inputs']['column_tolerance_units'] == {'amount': 'USD'}
         assert receipt['inputs']['numeric_tolerance_unit'] == 'items'
@@ -3823,13 +5086,29 @@ def test_reproduce_reviewed_monthly_comparison_with_frozen_customer_recipe(tmp_p
         assert receipt['sha256'] == sha256(exported).hexdigest()
         task = next(item for item in payload(sender.get('/api/jobs')) if item['id'] == options['operation_id'])
         assert task['comparison_export_file']['can_reproduce']
+        assert task['has_comparison_input_reviews'] and task['comparison_input_reviews_bound']
         specs = [node['source'] for node in receipt['replay']['nodes'] if node['kind'] == 'source']
         assert {source['name'] for source in specs} == {previous.name, current.name, workbook.name}
         recipes = [step for node in receipt['replay']['nodes'] if node['kind'] == 'transform' for step in node['steps']]
         assert customer_choice in recipes and order_choice in recipes
 
+    with TestClient(create_app(workspace_root)) as reopened:
+        assert payload(reopened.get('/api/jobs/' + options['operation_id'] + '/comparison-input-reviews')) == review_document
+
     files = [('files', (path.name, path.read_bytes())) for path in (workbook, current, previous)]
     with TestClient(create_app(tmp_path / 'recipient')) as recipient:
+        verified_review = payload(recipient.post('/api/comparison-exports/verify-input-review',
+            files={'file': ('review.json', review_response.content, 'application/json')}, data={'receipt_json': receipt_response.text}))
+        assert verified_review['matched'] and verified_review['input_reviews'] == review_document['input_reviews']
+        altered_review = json.loads(review_response.text)
+        altered_review['input_reviews'][0]['root_import']['name'] = 'different.csv'
+        mismatched = payload(recipient.post('/api/comparison-exports/verify-input-review',
+            files={'file': ('review.json', json.dumps(altered_review).encode(), 'application/json')}, data={'receipt_json': receipt_response.text}))
+        assert mismatched['matched'] is False
+        altered_review['input_reviews'][0]['root_import']['unexpected'] = float('nan')
+        invalid = recipient.post('/api/comparison-exports/verify-input-review',
+            files={'file': ('review.json', json.dumps(altered_review).encode(), 'application/json')}, data={'receipt_json': receipt_response.text})
+        assert invalid.status_code == 400
         result = payload(recipient.post('/api/comparison-exports/reproduce', files=files,
                                         data={'receipt_json': receipt_response.text}))
         assert result['matched'] and result['actual'] == {
@@ -3843,6 +5122,10 @@ def test_reproduce_reviewed_monthly_comparison_with_frozen_customer_recipe(tmp_p
 
     receipt_file = tmp_path / 'comparison-export-receipt.json'
     receipt_file.write_bytes(receipt_response.content)
+    review_file = tmp_path / 'comparison-input-reviews.json'
+    review_file.write_bytes(review_response.content)
+    verified = CliRunner().invoke(app, ['verify-comparison-input-review', str(review_file), '--receipt', str(receipt_file)])
+    assert verified.exit_code == 0 and json.loads(verified.stdout)['matched'], verified.output
     args = ['reproduce-comparison-export', '--receipt', str(receipt_file)]
     for path in (workbook, current, previous):
         args.extend(['--source', str(path)])

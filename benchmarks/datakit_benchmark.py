@@ -14,7 +14,6 @@ import sys
 import tempfile
 import time
 from datetime import date
-from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Lock, Thread
 from uuid import uuid4
@@ -24,8 +23,10 @@ from fastapi.responses import JSONResponse
 from openpyxl import Workbook
 
 from datakit.analytics import analyze
+from datakit import __version__, version_info
 from datakit.api import browser_json_data
 from datakit.cleaning import transform
+from datakit.engine_identity import ENGINE_IDENTITY
 from datakit.files import export_file, read_file
 from datakit.query import query
 from datakit.store import Workspace
@@ -131,7 +132,10 @@ def environment() -> dict:
         "hardware": hardware,
         "python": platform.python_version(),
         "polars": pl.__version__,
-        "datakit": version("hanziva-datakit"),
+        "datakit": __version__,
+        "datakit_origin": version_info()['origin'],
+        "installed_metadata_version": version_info()['distribution_version'],
+        "engine_source_sha256": ENGINE_IDENTITY['source_sha256'],
         "commit": command_output("git", "rev-parse", "HEAD"),
         "tracked_changes": bool(command_output("git", "status", "--porcelain", "--untracked-files=no")),
     }
@@ -180,6 +184,7 @@ def narrow(root, disk, args):
     work = {
         "csv_read": lambda: read_file(source),
         "workspace_first_page": lambda: page_body(page(workspace, dataset)),
+        "workspace_first_page_after_reopen": lambda: page_body(page(Workspace(workspace.root), dataset)),
         "workspace_filtered_sorted_page": lambda: page_body(page(
             workspace, dataset, search="Region-03", sort="customer_id", descending=True,
         )),
@@ -376,7 +381,7 @@ def main() -> None:
         with DiskPeak(root) as disk:
             results = SCENARIOS[args.scenario](root, disk, args)
         output = {
-            "benchmark": "hanziva-datakit-local-v4",
+            "benchmark": "hanziva-datakit-local-v5",
             "scenario": args.scenario,
             "environment": environment(),
             "run_conditions": {
@@ -384,6 +389,7 @@ def main() -> None:
                 "page_rows": PAGE_ROWS,
                 "cache": "Fresh temporary workspace. OS file caches are left as-is; timing samples keep run order.",
                 "first_page": "File decode, snapshot commit, row page and JSON serialization. Excludes upload and browser paint.",
+                "reopen_first_page": "New Workspace object and empty in-process checksum cache per sample; operating-system file caches are not cleared.",
                 "p95": "Nearest rank; with three runs this is the maximum of those observed samples.",
                 "disk": f"Apparent bytes in the temporary tree, sampled every {DISK_INTERVAL:g} seconds and at measured operation boundaries.",
                 "rss": "Process high-water mark, including setup. Null on Windows when resource usage is unavailable.",

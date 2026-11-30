@@ -31,6 +31,40 @@ def _schema_document(document):
     return document
 
 
+def _input_review_document(document):
+    if not isinstance(document, dict) or type(document.get('schema_version')) is not int or document['schema_version'] != 1 or set(document) != {'schema_version', 'input_reviews'}:
+        raise ValueError('Choose a valid comparison input review JSON.')
+    reviews = document['input_reviews']
+    if (not isinstance(reviews, list) or len(reviews) != 2
+            or not all(isinstance(item, dict) and isinstance(item.get('side'), str) for item in reviews)
+            or {item['side'] for item in reviews} != {'old', 'new'}):
+        raise ValueError('Choose a valid comparison input review JSON.')
+    for item in reviews:
+        if (not isinstance(item, dict) or type(item.get('snapshot_position')) is not int or item['snapshot_position'] < 0
+                or not isinstance(item.get('root_import'), dict)
+                or not isinstance(item['root_import'].get('scope'), str)
+                or item['root_import'].get('scope') not in {'original_import', 'root_import_only', 'unavailable'}):
+            raise ValueError('Choose a valid comparison input review JSON.')
+        root = item['root_import']
+        if 'name' in root and not isinstance(root['name'], str):
+            raise ValueError('Choose a valid comparison input review JSON.')
+        if 'accepted_import_findings' in root:
+            findings = root['accepted_import_findings']
+            if (not isinstance(findings, dict) or not isinstance(findings.get('items'), list) or len(findings['items']) > 100
+                    or type(findings.get('omitted')) is not int or findings['omitted'] < 0
+                    or any(not isinstance(entry, dict) or not isinstance(entry.get('kind'), str)
+                           or not isinstance(entry.get('column'), str) or type(entry.get('count')) is not int or entry['count'] < 0
+                           for entry in findings['items'])):
+                raise ValueError('Choose a valid comparison input review JSON.')
+    try:
+        encoded = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
+    except (TypeError, ValueError, RecursionError, UnicodeError) as error:
+        raise ValueError('Choose a valid comparison input review JSON.') from error
+    if len(encoded) > MAX_COMPARISON_RECEIPT_BYTES:
+        raise ValueError('Choose a valid comparison input review JSON.')
+    return document
+
+
 def comparison_receipt_expectations(receipt):
     if not isinstance(receipt, dict) or type(receipt.get('schema_version')) is not int or receipt['schema_version'] != 1:
         raise ValueError('Choose a version 1 comparison export receipt.')
@@ -51,6 +85,13 @@ def comparison_receipt_expectations(receipt):
         document = _schema_document({'schema_version': 1, 'input_schemas': receipt['input_schemas']})
         if schema_hash is None or json_digest(document) != schema_hash.lower():
             raise ValueError('The input schemas do not match the receipt digest.')
+    review_hash = receipt.get('input_review_sha256')
+    if review_hash is not None and (not isinstance(review_hash, str) or not re.fullmatch(r'[a-fA-F0-9]{64}', review_hash)):
+        raise ValueError('The comparison input review digest is invalid.')
+    if 'input_reviews' in receipt:
+        document = _input_review_document({'schema_version': 1, 'input_reviews': receipt['input_reviews']})
+        if review_hash is None or json_digest(document) != review_hash.lower():
+            raise ValueError('The input reviews do not match the receipt digest.')
     return {'sha256': expected_hash.lower(), 'bytes': expected_size, 'rows': expected_rows}
 
 
@@ -61,6 +102,29 @@ def verify_comparison_schema(document, receipt):
         raise ValueError('This receipt does not record an input schema digest.')
     actual = json_digest(_schema_document(document))
     return {'matched': actual == expected.lower(), 'expected': expected.lower(), 'actual': actual}
+
+
+def verify_comparison_input_reviews(document, receipt):
+    comparison_receipt_expectations(receipt)
+    expected = receipt.get('input_review_sha256')
+    if expected is None:
+        raise ValueError('This receipt does not record an input review digest.')
+    actual = json_digest(_input_review_document(document))
+    return {'matched': actual == expected.lower(), 'expected': expected.lower(), 'actual': actual}
+
+
+def read_comparison_input_reviews(text):
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('Duplicate JSON object key.')
+            result[key] = value
+        return result
+    try:
+        return _input_review_document(json.loads(text.removeprefix('\ufeff'), object_pairs_hook=unique_pairs))
+    except (ValueError, TypeError, AttributeError, RecursionError) as error:
+        raise ValueError('Choose a valid comparison input review JSON.') from error
 
 
 def read_comparison_schema(text):

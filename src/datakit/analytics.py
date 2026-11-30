@@ -552,7 +552,7 @@ def _check_group_budget(source, keys, value, matched_rows, check_cancel, *, max_
 
 def analyze(
     frame: pl.DataFrame | pl.LazyFrame, options: dict[str, Any], *,
-    _full_frame: bool = False, _matched_rows: int | None = None, _check_cancel=None,
+    _full_frame: bool = False, _matched_rows: int | None = None, _check_cancel=None, _metadata=None,
 ) -> dict[str, Any] | pl.DataFrame:
     """Analyze a frame or a lazy scan while keeping its original grouping order."""
     source = frame.lazy() if isinstance(frame, pl.DataFrame) else frame
@@ -725,7 +725,11 @@ def analyze(
             categories = collect(ordered_groups(source, [y], pl.len().alias(label), label, sort=label, descending=True))
             top = categories.head(100)[y]
             category_metadata = {"category_total": categories.height, "category_limit": 100,
-                                 "categories_truncated": categories.height > 100}
+                                 "categories_truncated": categories.height > 100,
+                                 "category_selected_rows": int(categories.head(100)[label].sum() or 0),
+                                 "category_omitted_rows": int(categories.slice(100)[label].sum() or 0)}
+            if _metadata is not None:
+                _metadata.update(category_metadata)
             output = _available(y, [*schema.names(), label])
             taken = [x]
             levels = []
@@ -798,6 +802,24 @@ class ComparisonKeyError(ValueError):
         self.diagnostic = {"kind": kind, "column": column, **details}
 
 
+def _invalid_key_path(value, path=()):
+    if (value is None or isinstance(value, str) and not value.strip()
+            or isinstance(value, float) and not math.isfinite(value)
+            or isinstance(value, Decimal) and not value.is_finite()):
+        return path
+    if isinstance(value, dict):
+        for name, child in value.items():
+            invalid = _invalid_key_path(child, (*path, name))
+            if invalid is not None:
+                return invalid
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            invalid = _invalid_key_path(child, (*path, index))
+            if invalid is not None:
+                return invalid
+    return None
+
+
 def _keys(frame: pl.DataFrame, keys: list[str], side: str, check_cancel=None, source_rows=None) -> dict[tuple[Any, ...], int]:
     label = "Original" if side == 'old' else "Updated"
     index: dict[tuple[Any, ...], int] = {}
@@ -805,10 +827,12 @@ def _keys(frame: pl.DataFrame, keys: list[str], side: str, check_cancel=None, so
         if check_cancel is not None and position % 1024 == 0:
             check_cancel()
         for column, value in zip(keys, values, strict=True):
-            if value is None or isinstance(value, str) and not value.strip() or isinstance(value, float) and not math.isfinite(value):
+            invalid_path = _invalid_key_path(value)
+            if invalid_path is not None:
                 row = source_rows[position] if source_rows is not None else position
                 raise ComparisonKeyError(f"{label} dataset contains a missing or non-finite key at row {row + 1}",
-                                         'missing_key', column, side=side, row=row)
+                                         'missing_key', column, side=side, row=row,
+                                         **({'key_path': list(invalid_path)} if invalid_path else {}))
         key = tuple(_stable(value) for value in values)
         if key in index:
             first = index[key]

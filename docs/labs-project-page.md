@@ -11,7 +11,7 @@ python apps/labs/build.py dist/labs
 python -m http.server 18767 --bind 127.0.0.1 --directory dist/labs
 ```
 
-Open http://127.0.0.1:18767. Use the range control or its labelled buttons to change stages. In the example workbench, select another order to update the record on the sample card as well. The page has no backend or account requirement.
+Open http://127.0.0.1:18767. Use the range control or its labelled buttons to change stages. In the example workbench, select another order to update the record on the sample card as well. The page has no backend or account requirement. The builder checks installed package metadata and the loaded Python source against this checkout; matching version numbers alone are insufficient.
 
 The installed DataKit version must match the checkout's `pyproject.toml`. If the builder reports a mismatch, install the matching checkout in the environment before building. This keeps the page and its generated example receipt labelled with the engine version in use.
 

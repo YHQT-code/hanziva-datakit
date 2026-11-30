@@ -2,20 +2,22 @@ name: Trial feedback / 独立试用反馈
 description: Record your installation and seven-order workflow, including successful runs.
 title: "[Trial] "
 body:
+# datakit:trial-reference:start
   - type: markdown
     attributes:
       value: |
-        Use the [seven-order walkthrough](https://github.com/YHQT-code/hanziva-datakit/blob/main/docs/edge-case-walkthrough.md), or open the same guide from your installed [release tag](https://github.com/YHQT-code/hanziva-datakit/releases).
-        请使用[七行订单教程](https://github.com/YHQT-code/hanziva-datakit/blob/main/docs/edge-case-walkthrough.md)，或查看与你安装版本对应的[发行标签](https://github.com/YHQT-code/hanziva-datakit/releases)中的教程。
+        Use the [v0.5.0 seven-order walkthrough](https://github.com/YHQT-code/hanziva-datakit/blob/v0.5.0/docs/edge-case-walkthrough.md) if it matches your installation. Otherwise, open the guide from your installed [release tag](https://github.com/YHQT-code/hanziva-datakit/releases).
+        如与安装版本一致，请使用[v0.5.0 七行订单教程](https://github.com/YHQT-code/hanziva-datakit/blob/v0.5.0/docs/edge-case-walkthrough.md)。其他版本请查看与安装版本对应的[发行标签](https://github.com/YHQT-code/hanziva-datakit/releases)中的教程。
         This report is public. Share synthetic examples and remove private paths and credentials from logs.
         反馈会公开，请使用合成数据并移除私有路径和凭据。安全问题请使用[私密报告入口](https://github.com/YHQT-code/hanziva-datakit/security/advisories/new)。
   - type: input
     id: release
     attributes:
       label: DataKit version / DataKit 版本
-      placeholder: v0.2.1
+      placeholder: v0.5.0
     validations:
       required: true
+# datakit:trial-reference:end
   - type: textarea
     id: environment
     attributes:
@@ -34,6 +36,18 @@ body:
         - Stopped before completion / 未完成
     validations:
       required: true
+  - type: input
+    id: installation-time
+    attributes:
+      label: Installation time / 安装耗时
+      description: Optional; include download and setup, and say if the installation was not completed. / 可选；包括下载和准备环境的时间，未完成安装也可注明。
+      placeholder: About 8 minutes / 约 8 分钟
+  - type: input
+    id: exercise-time
+    attributes:
+      label: Exercise time / 演练耗时
+      description: Optional; time from opening the workbench to verifying the output, excluding installation. / 可选；从打开工作台到核对输出，不含安装时间。
+      placeholder: About 12 minutes / 约 12 分钟
   - type: checkboxes
     id: steps
     attributes:
@@ -42,6 +56,7 @@ body:
         - label: Installed DataKit and opened the local workbench / 安装并打开本地工作台
         - label: Imported the seven rows and checked the invalid source values / 导入七行并核对原始错值
         - label: Applied the pipeline and checked order 00125 / 应用流水线并核对订单 00125
+        - label: Checked order 00126 retained its large exact amount / 核对订单 00126 的大额数值保持精确
         - label: Downloaded and verified the seven-row delivery ZIP / 下载并核验七行交付 ZIP
   - type: textarea
     id: first-blocker

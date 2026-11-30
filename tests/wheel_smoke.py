@@ -26,6 +26,9 @@ def post(base, path, payload):
 
 def verify_order_workflow(base, root):
     assert request(base, '/api/version') == {'version': __version__}
+    details = request(base, '/api/version-details')
+    assert details['version'] == details['distribution_version'] == __version__
+    assert details['origin'] == 'distribution' and not details['metadata_mismatch']
     for name in ('import_edge_cases.csv', 'import_edge_cases.pipeline.json'):
         with urlopen(base + '/api/examples/seven-orders/' + name, timeout=15) as response:
             assert response.read() == (EXAMPLES / name).read_bytes(), name
@@ -54,7 +57,7 @@ def verify_order_workflow(base, root):
 
     upload = stage_csv(base, source.name, source.read_bytes())
     settings = {key: value for key, value in config['input_options'].items() if key != 'allow_invalid'}
-    imported = post(base, upload + '/commit', settings)
+    imported = post(base, upload + '/commit', settings | {'accept_invalid': True})
     dataset = '/api/datasets/' + imported['id']
     body = {
         'revision': imported['revision'],

@@ -14,10 +14,11 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from urllib.parse import urlsplit
 
-from datakit import __version__
+from datakit import __version__, version_info
 from datakit.analytics import analyze
 from datakit.api import json_data, merge_frames, preview_conversion_files, write_conversion_files
 from datakit.cli import read_input
+from datakit.engine_identity import ENGINE_IDENTITY, _source_digest
 from datakit.files import read_file
 from datakit.pipeline import run_pipeline
 from datakit.row_filters import filter_expression
@@ -200,11 +201,20 @@ def main():
     args = parser.parse_args()
     with (ROOT / 'pyproject.toml').open('rb') as project_file:
         source_version = tomllib.load(project_file)['project']['version']
-    if __version__ != source_version:
+    if __version__ != source_version or version_info()['distribution_version'] != source_version:
         parser.error(
-            f'The installed DataKit version ({__version__}) does not match this checkout '
+            f'The installed DataKit metadata ({version_info()["distribution_version"]}) does not match this checkout '
             f'({source_version}). Install the matching checkout before building the project page.'
         )
+    source_dir = ROOT / 'src/datakit'
+    try:
+        if not (source_dir / '__init__.py').is_file():
+            raise OSError('DataKit checkout source is missing.')
+        source_digest = _source_digest(source_dir)
+    except OSError as error:
+        parser.error(f'Cannot verify DataKit checkout source: {error}')
+    if ENGINE_IDENTITY['source_sha256'] != source_digest:
+        parser.error('The loaded DataKit code differs from this checkout. Use the matching engine before building the project page.')
     identity = project_identity(args, parser)
     demo = build_demo()
     data = json.dumps(demo, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c')

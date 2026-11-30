@@ -6,7 +6,12 @@ import type { Dataset as ToolDataset, Lang as Language } from './client'
 import { chartImage } from './chartExport'
 import DuplicateReview, {type DuplicateDecision} from './DuplicateReview'
 import { localizeError } from './errors'
+import { findPipelineTask, forgetCompletedExercise, saveCompletedExercise, trackPipelineTask } from './exerciseResume'
 import './tools.css'
+
+function browserTaskStore(name: 'sessionStorage' | 'localStorage'): Storage | undefined {
+  try { return window[name] } catch { return undefined }
+}
 
 type Msg = (en: string, zh: string) => string
 type Props = {
@@ -23,7 +28,7 @@ type Props = {
 type Context = Omit<Props, 'view' | 'dataset'> & { dataset: ToolDataset; t: Msg }
 type Row = Record<string, unknown>
 type Column = string | { name: string; dtype?: string }
-type Results = { columns: Column[]; rows: (Row | unknown[])[]; total?: number; offset?: number; limit?: number; truncated?: boolean; field_total?: number; field_limit?: number; fields_truncated?: boolean; sample_counts?: Row[]; category_total?: number; category_limit?: number; categories_truncated?: boolean; scope?: {revision: number; source_rows: number; matched_rows: number; returned_rows: number; result_limit: number; calculation: 'first_matching_rows' | 'all_matching_rows'; sample_rows?: number; eligible_rows?: number; sample_policy?: string} }
+type Results = { columns: Column[]; rows: (Row | unknown[])[]; total?: number; offset?: number; limit?: number; truncated?: boolean; field_total?: number; field_limit?: number; fields_truncated?: boolean; sample_counts?: Row[]; category_total?: number; category_limit?: number; categories_truncated?: boolean; category_selected_rows?: number; category_omitted_rows?: number; scope?: {revision: number; source_rows: number; matched_rows: number; returned_rows: number; result_limit: number; calculation: 'first_matching_rows' | 'all_matching_rows'; sample_rows?: number; eligible_rows?: number; sample_policy?: string} }
 type Step = { op: string; [key: string]: unknown }
 type Rule = { column: string; dtype?: string; type: string; min?: number | string; max?: number | string; pattern?: string }
 type SavedRuleSet = { id: string; name: string; version: number }
@@ -36,7 +41,7 @@ type KeyEdit = {match: Row; column: string; record: number; before: unknown; aft
 type CleanReport = { changed_examples?: { source_row: number; before: Row; after: Row }[]; removed_examples?: { source_row: number; values: Row }[]; conversion_failures?: { field: string; source_row: number; original_value: unknown }[]; stats?: {retained_examples?: {record: number; key: Row; reason: string}[]}; steps?: {stats?: {edit_by_key?: KeyEdit}}[]; [key: string]: unknown }
 type OutputPolicy = { format?: string; path: string; encoding?: string; delimiter?: string; allow_lossy?: boolean; formula_safe?: boolean }
 type ChangeResult = { dataset?: ToolDataset; report?: CleanReport; preview?: Results; preview_token?: string; output_policy?: OutputPolicy | string; quality?: QualityResult; quality_gate?: { minimum_score: number; score: number | null; passed: boolean }; profile?: ProfileData; input_versions?: { id: string; revision: number }[]; delivery_task?: string }
-type PipelineJob = { id: string; state: 'queued' | 'running' | 'committing' | 'succeeded' | 'failed' | 'cancelled'; progress: number; phase: string; error?: string; result?: ChangeResult }
+type PipelineJob = { id: string; state: 'queued' | 'running' | 'committing' | 'succeeded' | 'failed' | 'cancelled'; progress: number; phase: string; created_at: number; error?: string; result?: ChangeResult }
 export function pipelinePhase(phase: string, t: Msg) {
   const labels: Record<string, string> = {
     queued: '排队中', starting: '开始处理', 'saving result': '正在保存结果', complete: '完成',
@@ -96,12 +101,12 @@ function useAction(fallback = '') {
       }
     }
   }
-  return { busy, error, run, cancel }
+  return { busy, error, run, cancel, clearError: () => setError('') }
 }
 
 type ComparisonKeyIssue = {
   kind: 'missing_key' | 'duplicate_key' | 'missing_field' | 'type_mismatch'; column: string;
-  side?: 'old' | 'new'; row?: number; first_row?: number; old_type?: string; new_type?: string;
+  side?: 'old' | 'new'; row?: number; first_row?: number; old_type?: string; new_type?: string; key_path?: (string | number)[];
 }
 
 class ComparisonInputError extends Error {
@@ -157,7 +162,7 @@ export async function downloadPrepared(path: string, receiptPath: string, body: 
   return startPreparedDownload(file, receiptPath, signal)
 }
 
-function startPreparedDownload(file: {download_token: string; filename: string}, receiptPath: string, signal: AbortSignal) {
+export function startPreparedDownload(file: {download_token: string; filename: string}, receiptPath: string, signal: AbortSignal) {
   const url = `/api${receiptPath}/${encodeURIComponent(file.download_token)}`
   if (signal.aborted) {
     void fetch(url, {method: 'DELETE'}).catch(() => {})
@@ -178,7 +183,7 @@ type ReportProgress = {rows: number; bytes: number; confirmed?: boolean; cancell
 function useReportExport(action: ReturnType<typeof useAction>, t: Msg, onNotice?: Context['onNotice']) {
   const [progress, setProgress] = useState<ReportProgress>()
   const currentId = useRef<string | undefined>(undefined)
-  async function run(path: string, options: object) {
+  async function run(path: string, options: object, onReceipt?: (context: unknown) => void) {
     await action.run(async signal => {
       const operationId = crypto.randomUUID().replaceAll('-', '')
       let polling = true
@@ -199,7 +204,9 @@ function useReportExport(action: ReturnType<typeof useAction>, t: Msg, onNotice?
           .finally(() => { pending = false })
       }, 500)
       try {
-        if (await downloadPrepared(path, '/report-downloads', {...options, operation_id: operationId}, signal)) {
+        const file = await api<{download_token: string; filename: string; context?: unknown}>(path, signal, {...options, operation_id: operationId, delivery: 'download'})
+        if (startPreparedDownload(file, '/report-downloads', signal)) {
+          if (file.context !== undefined) onReceipt?.(file.context)
           onNotice?.(t('The report was sent to your browser downloads.', '报告已交给浏览器下载。'))
         }
       } catch (error) {
@@ -459,9 +466,9 @@ function StepForm({ step, onChange, dataset, datasets, t, reviewDuplicates }: { 
     {['date', 'rename', 'split', 'outliers', 'replace'].includes(op) && select('column', t('Field', '字段'), fieldOptions(dataset))}
     {op === 'deduplicate' && <>
       {select('method', t('Keep', '保留'), [['first', t('First row', '首条记录')], ['last', t('Last row', '末条记录')], ['none', t('Only unique rows', '仅保留唯一记录')], ['detect', t('Detection only', '仅检测')],
-        ...(reviewDuplicates || step.method === 'reviewed' ? [['reviewed', t('Confirm each duplicate group', '逐组确认重复记录')] as Option] : [])])}
-      {columns(step.keys ? 'keys' : 'columns', step.method === 'reviewed' ? t('Duplicate key fields', '重复键字段') : t('Matching fields · blank uses all fields', '匹配字段（留空使用全部字段）'))}
-      {step.method === 'reviewed' && !reviewDuplicates && <p className="tool-caption">{t('Review the input in Clean data to create a step with confirmed decisions.', '在数据清洗中复核输入，即可保存带有确认决定的步骤。')}</p>}
+        ...(reviewDuplicates || ['reviewed', 'reviewed_occurrence'].includes(String(step.method)) ? [[step.method === 'reviewed' ? 'reviewed' : 'reviewed_occurrence', t('Confirm each duplicate group', '逐组确认重复记录')] as Option] : [])])}
+      {columns(step.keys ? 'keys' : 'columns', ['reviewed', 'reviewed_occurrence'].includes(String(step.method)) ? t('Duplicate key fields', '重复键字段') : t('Matching fields · blank uses all fields', '匹配字段（留空使用全部字段）'))}
+      {['reviewed', 'reviewed_occurrence'].includes(String(step.method)) && !reviewDuplicates && <p className="tool-caption">{t('Review the input in Clean data to create a step with confirmed decisions.', '在数据清洗中复核输入，即可保存带有确认决定的步骤。')}</p>}
     </>}
     {op === 'drop_missing' && <>{select('method', t('Remove rows when', '删除条件'), [['any', t('Any selected field is missing', '任一所选字段缺失')], ['all', t('All selected fields are missing', '所有所选字段缺失')]])}{columns()}</>}
     {op === 'fill_missing' && <>{select('method', t('Fill method', '填充方式'), [['value', t('Fixed value', '固定值')], ['mean', t('Mean', '平均值')], ['median', t('Median', '中位数')], ['min', t('Minimum', '最小值')], ['max', t('Maximum', '最大值')], ['mode', t('Most frequent', '众数')]])}{step.method === 'value' && input('value', t('Replacement value', '填充值'))}{columns()}</>}
@@ -502,7 +509,7 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
   const [step, setStep] = useState<Step>(() => {
     try {
       const draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null')
-      if (draft?.revision === dataset.revision && draft.step?.op === 'deduplicate' && draft.step?.method === 'reviewed') return draft.step
+      if (draft?.revision === dataset.revision && draft.step?.op === 'deduplicate' && ['reviewed', 'reviewed_occurrence'].includes(draft.step?.method)) return draft.step
     } catch { /* Session storage is optional. */ }
     return defaultStep('deduplicate', dataset)
   })
@@ -520,12 +527,14 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
     try { return sessionStorage.getItem(taskKey) || '' } catch { return '' }
   })
   const [task, setTask] = useState<PipelineJob>()
+  const [taskMissing, setTaskMissing] = useState(false)
   const [cancelPending, setCancelPending] = useState(false)
   const action = useAction()
+  const reportExport = useReportExport(action, t, onNotice)
   const locked = action.busy || Boolean(taskId)
   const selectedOther = (step.op === 'append' || step.op === 'join') ? datasets.find(item => item.id === step.other_id) : undefined
   const signature = JSON.stringify([dataset.revision, selectedOther && [selectedOther.id, selectedOther.revision], step])
-  const reviewingDuplicates = step.op === 'deduplicate' && step.method === 'reviewed'
+  const reviewingDuplicates = step.op === 'deduplicate' && ['reviewed', 'reviewed_occurrence'].includes(String(step.method))
   const duplicateKeys = strings(step.keys || step.columns)
   const duplicateScope = JSON.stringify([dataset.revision, duplicateKeys])
   const decisions = Array.isArray(step.decisions) ? step.decisions as DuplicateDecision[] : []
@@ -535,7 +544,7 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
   useEffect(() => {
     if (draftRevision !== dataset.revision) {
       setDraftRevision(dataset.revision)
-      setStep(current => current.method === 'reviewed' ? {...current, decisions: []} : current)
+      setStep(current => ['reviewed', 'reviewed_occurrence'].includes(String(current.method)) ? {...current, decisions: []} : current)
       return
     }
     try {
@@ -556,9 +565,13 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
     while (!signal.aborted) {
       const response = await fetch(`/api/jobs/${id}`, {signal})
       if (!response.ok) {
-        if (response.status === 404) rememberTask('')
+        if (response.status === 404) {
+          setTaskMissing(true)
+          throw new Error(t('Task not found yet. The original request may still be starting; check again and review workspace task history before forgetting it.', '暂未找到任务。原请求可能仍在启动；请再次检查，并在清除记录前查看工作区任务历史。'))
+        }
         throw new Error(await responseError(response))
       }
+      setTaskMissing(false)
       const job = await response.json() as PipelineJob
       setTask(job)
       if (['succeeded', 'failed', 'cancelled'].includes(job.state)) {
@@ -669,19 +682,26 @@ function Clean({ dataset, datasets, onDataset, onNotice, t }: Context) {
       {reviewingDuplicates && (canReview ? <DuplicateReview key={duplicateScope} dataset={dataset} keys={duplicateKeys} decisions={decisions} locked={locked} t={t}
         onCount={total => setGroupCount({scope: duplicateScope, total})}
         onDecision={decision => {
-          setStep(current => ({...current, decisions: [...decisions.filter(item => item.group_sha256 !== decision.group_sha256), decision]}))
+          setStep(current => ({...current, method: 'reviewed_occurrence', decisions: [...decisions.filter(item => item.group_sha256 !== decision.group_sha256).map(item => ({...item, keep_occurrence: item.keep_occurrence ?? 1})), decision]}))
           setResult(undefined)
         }} /> : <p className="tool-caption">{t('Choose key fields to review duplicate groups.', '选择键字段以复核重复组。')}</p>)}
       <div className="tool-actions tool-footer">
         <button disabled={locked || incompleteReview} onClick={() => saveJSON({ version: 1, steps: [cleanStep(reviewingDuplicates ? {...step, decisions} : step)] }, 'cleaning-template.json')}><Download size={15} />{t('Save step', '保存步骤')}</button>
+        {reviewingDuplicates && <button disabled={locked || incompleteReview || !groupCount?.total} onClick={() => void reportExport.run(toolPath(dataset, 'duplicate-review/export'), {revision: dataset.revision, keys: duplicateKeys, method: step.method, decisions})}><Download size={15}/>{t('Export decisions JSONL', '导出决定明细 JSONL')}</button>}
         <button disabled={locked || incompleteReview} onClick={() => run(true)}>{t('Preview impact', '预览影响')}</button>
         <button className="primary" disabled={locked || incompleteReview || reviewed !== signature || !previewVersions || step.op === 'outliers' || step.method === 'detect'} onClick={() => run(false)}><Play size={14} />{t('Apply step', '应用操作')}</button>
       </div>
-      <Status action={action} t={t} cancellable={!taskId && cancellable} />
+      {reviewingDuplicates && <p className="tool-caption">{t('The decision report includes input record numbers, duplicate keys, fingerprints and reasons; it may contain sensitive data. Export it before applying the step.', '决定明细包含输入记录序号、重复键、指纹和保留依据，可能含敏感数据。请在应用操作前导出。')}</p>}
+      <Status action={action} t={t} cancellable={!taskId && (reportExport.progress ? reportExport.cancellable : cancellable)} onCancel={reportExport.progress ? reportExport.cancel : undefined} />
+      <ReportPreparation progress={reportExport.progress} t={t} />
       {taskId && <div className="tool-actions">
-        <p role="status">{task ? `${task.progress}% · ${pipelinePhase(task.phase, t)}` : t('Checking cleaning task…', '正在检查清洗任务…')}</p>
+        <p role="status">{taskMissing ? <>{t('Unconfirmed task', '待确认任务')} · <code>{taskId}</code></> : task ? `${task.progress}% · ${pipelinePhase(task.phase, t)}` : t('Checking cleaning task…', '正在检查清洗任务…')}</p>
         {!action.busy && <button onClick={() => resumeTask(taskId)}>{t('Check task again', '重新检查任务')}</button>}
-        {task && (task.state === 'queued' || task.state === 'running') && <button
+        {taskMissing && !action.busy && <button onClick={() => {
+          if (!window.confirm(t('Forgetting this reference does not cancel the original request, which might still start. Check workspace task history before running another operation. Forget this reference?', '清除记录不会取消原请求，原任务仍可能启动。请在再次操作前检查工作区任务历史。是否清除这条记录？'))) return
+          rememberTask(''); setTaskMissing(false); setTask(undefined); action.clearError()
+        }}>{t('Forget task reference', '清除任务记录')}</button>}
+        {!taskMissing && task && (task.state === 'queued' || task.state === 'running') && <button
           disabled={cancelPending || task.phase === 'cancelling at the next safe boundary'} onClick={cancelTask}
         >{t('Cancel cleaning', '取消清洗')}</button>}
       </div>}
@@ -1226,6 +1246,7 @@ function Analysis({ dataset, t, onNotice }: Context) {
   const [filter, setFilter] = useState(emptyAnalysisFilter)
   const [offset, setOffset] = useState(0)
   const [result, setResult] = useState<Results>()
+  const [exportContext, setExportContext] = useState<{signature: string; value: unknown}>()
   const action = useAction()
   const reportExport = useReportExport(action, t, onNotice)
   const modes: Option[] = [
@@ -1280,8 +1301,9 @@ function Analysis({ dataset, t, onNotice }: Context) {
     </Section>
     {mode === 'profile' && <ProfileAnalysis dataset={dataset} t={t} />}
     {mode !== 'profile' && result && <Section title={modes.find(([id]) => id === mode)?.[1] || t('Analysis results', '分析结果')} actions={<>
-      <button onClick={() => saveJSON(result, `${dataset.alias}-${mode}.json`)}><Download size={14} />{t('Current page JSON', '当前页 JSON')}</button>
-      {['frequency', 'group', 'cross', 'pivot'].includes(mode) && <button disabled={action.busy} onClick={() => void reportExport.run(toolPath(dataset, 'analysis/export'), analysisOptions())}><Download size={14} />{t('Full result JSONL', '完整结果 JSONL')}</button>}
+      <button onClick={() => saveJSON({...result, analysis_context: {dataset: {id: dataset.id, name: dataset.name, revision: dataset.revision}, settings: analysisOptions(offset), extent: 'current_page'}}, `${dataset.alias}-${mode}.json`)}><Download size={14} />{t('Current page JSON', '当前页 JSON')}</button>
+      {['frequency', 'group', 'cross', 'pivot'].includes(mode) && <button disabled={action.busy} onClick={() => { const signature = analysisSignature; setExportContext(undefined); void reportExport.run(toolPath(dataset, 'analysis/export'), {...analysisOptions(), include_context: true}, value => setExportContext({signature, value})) }}><Download size={14} />{t('Full result JSONL', '完整结果 JSONL')}</button>}
+      {exportContext?.signature === analysisSignature && <button onClick={() => saveJSON(exportContext.value, `${dataset.alias}-${mode}-export-context.json`)}>{t('Save export context', '保存导出说明')}</button>}
     </>}>
       <DataTable result={result} t={t} />
       {mode === 'correlation' && <>
@@ -1289,7 +1311,8 @@ function Analysis({ dataset, t, onNotice }: Context) {
         {result.sample_counts && <details className="tool-details"><summary>{t('Pairwise sample counts', '各字段对的样本数')}</summary><DataTable result={{columns: result.columns, rows: result.sample_counts}} t={t}/></details>}
       </>}
       {result.fields_truncated && <p className="tool-caption">{t(`Correlation is limited to the first ${result.field_limit} of ${result.field_total} numeric fields.`, `相关性矩阵仅计算前 ${result.field_limit} 个数值字段，共检测到 ${result.field_total} 个。`)}</p>}
-      {mode === 'pivot' && result.category_total !== undefined && <p className="tool-caption">{t(`Pivot columns use the ${Math.min(result.category_total, result.category_limit || 100)} most frequent of ${result.category_total} categories; ties follow source order. Rows with no selected category are omitted.`, `透视列使用 ${result.category_total} 个类别中出现次数最多的 ${Math.min(result.category_total, result.category_limit || 100)} 个；次数相同时按源数据顺序排列。不含选中类别的行组会被省略。`)}</p>}
+      {mode === 'pivot' && result.category_total !== undefined && <p className="tool-caption">{t(`Pivot columns use the ${Math.min(result.category_total, result.category_limit || 100)} most frequent of ${result.category_total} categories; ties follow source order. ${result.category_omitted_rows ?? 0} matching source rows in other categories are omitted, as are row groups with no selected category.`, `透视列使用 ${result.category_total} 个类别中出现次数最多的 ${Math.min(result.category_total, result.category_limit || 100)} 个；次数相同时按源数据顺序排列。其他类别中的 ${result.category_omitted_rows ?? 0} 条匹配源记录及不含选中类别的行组被省略。`)}</p>}
+      {exportContext?.signature === analysisSignature && <p className="tool-caption">{t('Save the export context beside the JSONL to retain its filter, scope and SHA-256. It may contain filter values.', '可将导出说明与 JSONL 一起保存，以保留筛选条件、范围和 SHA-256。说明中可能包含筛选值。')}</p>}
       {result.total !== undefined && result.total > (result.limit ?? 100) && <div className="tool-pick-head"><small>{t(`Page ${Math.floor(offset / (Number(limit) || 100)) + 1}`, `第 ${Math.floor(offset / (Number(limit) || 100)) + 1} 页`)}</small><div>
         <button disabled={action.busy || offset === 0} onClick={() => void analyze(Math.max(0, offset - (Number(limit) || 100)))}>{t('Previous', '上一页')}</button>
         <button disabled={action.busy || !result.truncated} onClick={() => void analyze(offset + (Number(limit) || 100))}>{t('Next', '下一页')}</button>
@@ -1939,6 +1962,7 @@ function Compare({ dataset, datasets, t, onNotice, onOpenRow }: Context) {
         `${issue.column} uses ${issue.old_type} in the original dataset and ${issue.new_type} in the new one. Cast the field to the same type in both datasets or choose another key.`,
         `${issue.column} 在原始数据集为 ${issue.old_type}，在新版数据集为 ${issue.new_type}。请将两边转换为相同类型，或选择其他键。`,
       ) : t(`${issue.column} must be present in both datasets. Choose another key.`, `两个数据集都要包含 ${issue.column}。请选择其他键。`)}</p>
+      {!!issue.key_path?.length && <p className="tool-caption">{t('Invalid nested key path (array indexes start at 0):', '无效的嵌套键路径（数组序号从 0 开始）：')} <code>{JSON.stringify(issue.key_path)}</code></p>}
       {source && (onOpenRow || historicalIssue) && <div className="tool-actions">
         {[issue.first_row, issue.row].filter((row): row is number => row !== undefined).map(row => <button key={row}
           onClick={() => { if (historicalIssue && issuePosition !== undefined) setHistoryRow({signature: comparisonSignature, position: issuePosition, row, offset: 0}); else onOpenRow?.(row, issue.column, source.revision, source.id) }}>{historicalIssue ? t(`Inspect historical row ${row + 1}`, `查看历史第 ${row + 1} 行`) : t(`Open row ${row + 1}`, `定位第 ${row + 1} 行`)}</button>)}
@@ -2024,7 +2048,7 @@ function ChartView({ dataset, t }: Context) {
   const [chart, setChart] = useState<{
     label: string; scope: string; result: Results; option: EChartsCoreOption
     source: {id: string; name: string; revision: number}; settings: Record<string, unknown>
-    foreground: string; background: string
+    foreground: string; background: string; signature: string
   }>()
   const [chartReady, setChartReady] = useState(false)
   const target = useRef<HTMLDivElement>(null)
@@ -2040,6 +2064,8 @@ function ChartView({ dataset, t }: Context) {
     : needsValue ? Boolean(y && (kind === 'scatter' ? numericOptions.some(([field]) => field === x) : !grouped || x))
       : Boolean(x)
   const [chartError, setChartError] = useState('')
+  const chartSignature = JSON.stringify([dataset.id, dataset.revision, kind, x, y, aggregate, title, color, bins, filter, t('en', 'zh')])
+  const chartIsStale = Boolean(chart && chart.signature !== chartSignature)
 
   async function renderChart() {
     setChart(undefined)
@@ -2116,7 +2142,7 @@ function ChartView({ dataset, t }: Context) {
             : t(`Field: ${y}.`, `字段：${y}。`)
       const filterScope = filter.field ? t(`Filter: ${filter.field} ${filterLabel}${filter.operator === 'not_null' ? '' : ` ${filter.value}`}.`, `筛选：${filter.field} ${filterLabel}${filter.operator === 'not_null' ? '' : ` ${filter.value}`}。`) : t('Filter: all rows.', '筛选：全部记录。')
       const scope = [fields, filterScope, range, t('Chart values use floating point and may round large integers or decimals.', '图表数值使用浮点数，较大整数或精确小数可能被舍入。')].join(' ')
-      return {result, label, scope, option, settings: {kind, ...settings},
+      return {result, label, scope, option, settings: {kind, ...settings}, signature: chartSignature,
         source: {id: dataset.id, name: dataset.name, revision: result.scope?.revision ?? dataset.revision},
         foreground: theme.getPropertyValue('--text').trim(), background: theme.getPropertyValue('--panel').trim()}
     })
@@ -2161,14 +2187,14 @@ function ChartView({ dataset, t }: Context) {
   const chartName = (chart?.label.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'chart').toLowerCase()
 
   function exportChartData() {
-    if (!chart) return
+    if (!chart || chartIsStale) return
     saveJSON({schema_version: 1, title: chart.label, dataset: chart.source, settings: chart.settings,
       notes: outputNotes(), result: chart.result}, `${chartName}.json`)
   }
 
   async function exportChart(format: 'png' | 'svg') {
     const configured = instance.current
-    if (!configured || !chart) return
+    if (!configured || !chart || chartIsStale) return
     await exporting.run(async () => {
       const width = configured.getWidth()
       const {blob: documentImage, height} = chartImage(configured.renderToSVGString(), width, configured.getHeight(),
@@ -2214,11 +2240,12 @@ function ChartView({ dataset, t }: Context) {
     </Section>
     {chart && <Section title={chart.label} actions={<>
       {chart.result.rows.length > 0 && <>
-        <button disabled={exporting.busy || !chartReady} onClick={() => exportChart('png')}><Download size={14} />PNG</button>
-        <button disabled={exporting.busy || !chartReady} onClick={() => exportChart('svg')}><Download size={14} />SVG</button>
+        <button disabled={exporting.busy || !chartReady || chartIsStale} onClick={() => exportChart('png')}><Download size={14} />PNG</button>
+        <button disabled={exporting.busy || !chartReady || chartIsStale} onClick={() => exportChart('svg')}><Download size={14} />SVG</button>
       </>}
-      <button onClick={exportChartData}><Download size={14}/>{t('Chart data JSON', '图表数据 JSON')}</button>
+      <button disabled={chartIsStale} onClick={exportChartData}><Download size={14}/>{t('Chart data JSON', '图表数据 JSON')}</button>
     </>}>
+      {chartIsStale && <p className="error-banner" role="status">{t('Settings or the dataset changed. This is the previous chart; build it again before downloading.', '设置或数据集已变化。当前显示的是上一次图表，请重新生成后再下载。')}</p>}
       {chart.result.rows.length > 0 ? <div className="tool-chart" ref={target} role="img" aria-label={chart.label} aria-describedby={chartDescription} /> : <p className="tool-empty-result">{t('There are no values to plot with these settings.', '当前设置下没有可绘制的数值。')}</p>}
       <div id={chartDescription}>
         {chart.scope && <p className="tool-caption">{chart.scope}</p>}
@@ -2270,12 +2297,18 @@ function queryHistory(): QueryHistoryItem[] {
 
 type SQLResult = Results & {
   save_token?: string
+  csv_overrides?: Record<string, string>[]
+  excluded_fields?: {alias: string; fields: string[]; omitted: number; names_truncated: boolean}[]
   truncation_reason?: 'row_limit' | 'size_limit' | null
   preview_byte_limit?: number
 }
 
 function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
   const [formulaSafe, setFormulaSafe] = useState(false)
+  const [allowSubmicrosecondLoss, setAllowSubmicrosecondLoss] = useState(false)
+  const [usedSubmicrosecondLoss, setUsedSubmicrosecondLoss] = useState(false)
+  const [excludeSubmicrosecondFields, setExcludeSubmicrosecondFields] = useState(false)
+  const [usedExcludeSubmicrosecondFields, setUsedExcludeSubmicrosecondFields] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<SqlEditor | null>(null)
   const [editorReady, setEditorReady] = useState(false)
@@ -2292,8 +2325,25 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
   const schemaSignature = JSON.stringify(schema)
   const initial = `SELECT *\nFROM ${sqlIdentifier(dataset.alias)}\nLIMIT 100;`
   const draft = useRef(initial)
+  const [draftSql, setDraftSql] = useState(initial)
+  const sourceChanged = sources.some(source => !datasets.some(item => item.id === source.id && item.revision === source.revision))
+  const resultStale = Boolean(result && (draftSql.trim() !== usedSql || sourceChanged || allowSubmicrosecondLoss !== usedSubmicrosecondLoss || excludeSubmicrosecondFields !== usedExcludeSubmicrosecondFields))
   const pageSize = Math.max(1, Math.min(100, Math.floor(3000 / (result?.columns.length || 1))))
   const pageStart = previewPage * pageSize
+  const previewRows = result?.rows.slice(pageStart, pageStart + pageSize).map((row, index) => {
+    const overrides = result.csv_overrides?.[pageStart + index]
+    if (!overrides) return row
+    const shown = Array.isArray(row) ? [...row] : {...row}
+    result.columns.forEach((column, columnIndex) => {
+      if (typeof column === 'string' || !/^Float(32|64)$/.test(column.dtype ?? '') ||
+          !Object.prototype.hasOwnProperty.call(overrides, column.name)) return
+      if (Array.isArray(shown)) shown[columnIndex] = overrides[column.name]
+      else shown[column.name] = overrides[column.name]
+    })
+    return shown
+  })
+
+  useEffect(() => { if (sourceChanged) setAllowSubmicrosecondLoss(false) }, [sourceChanged])
 
   useEffect(() => {
     if (!host.current) return
@@ -2307,7 +2357,8 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
         if (!live) return
         current = new EditorView({
           doc: draft.current,
-          extensions: [basicSetup, EditorView.theme(sqlTheme), sql({ dialect: PostgreSQL, schema: JSON.parse(schemaSignature) }), EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'SQL' })],
+          extensions: [basicSetup, EditorView.theme(sqlTheme), sql({ dialect: PostgreSQL, schema: JSON.parse(schemaSignature) }), EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'SQL' }),
+            EditorView.updateListener.of(update => { if (update.docChanged) { draft.current = update.state.doc.toString(); setDraftSql(draft.current); setAllowSubmicrosecondLoss(false) } })],
           parent,
         })
         editor.current = current
@@ -2332,13 +2383,18 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
   }
 
   async function execute(save = false) {
+    if (save && resultStale) return
     const query = save ? usedSql : editor.current?.state.doc.toString().trim()
     if (!query) return
     setSaving(save)
-    const response = await action.run(signal => api<SQLResult & { dataset?: ToolDataset; sources?: {id: string; revision: number}[] }>('/sql', signal, { sql: query, limit: Number(limit) || 200, ...(save ? { save: true, save_token: result?.save_token } : {}) }), save)
+    const response = await action.run(signal => api<SQLResult & { dataset?: ToolDataset; sources?: {id: string; revision: number}[] }>('/sql', signal, { sql: query, limit: Number(limit) || 200, allow_submicrosecond_loss: allowSubmicrosecondLoss, exclude_submicrosecond_fields: excludeSubmicrosecondFields, ...(save ? { save: true, save_token: result?.save_token } : {}) }), save)
     if (response) {
-      setResult(response)
-      setPreviewPage(0)
+      if (!save) {
+        setResult(response)
+        setPreviewPage(0)
+        setUsedSubmicrosecondLoss(allowSubmicrosecondLoss)
+        setUsedExcludeSubmicrosecondFields(excludeSubmicrosecondFields)
+      }
       setUsedSql(query)
       setSources(response.sources || [])
       const updatedHistory = [{ sql: query, run_at: Date.now(), sources: response.sources || [] }, ...history.filter(item => item.sql !== query)].slice(0, 15)
@@ -2352,18 +2408,23 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
   }
 
   function exportQuery() {
-    if (!result) return
+    if (!result || resultStale) return
     const quoteCsv = (value: unknown) => value == null ? '' : '"' + (typeof value === 'object' ? JSON.stringify(value) : String(value)).replace(/"/g, '""') + '"'
     const columns = result.columns.map(column => typeof column === 'string' ? column : column.name)
-    const csv = [columns.map(quoteCsv).join(','), ...result.rows.map(row => columns.map((name, i) => quoteCsv(Array.isArray(row) ? row[i] : row[name])).join(','))].join('\r\n')
+    const csv = [columns.map(quoteCsv).join(','), ...result.rows.map((row, rowIndex) => columns.map((name, i) => {
+      const overrides = result.csv_overrides?.[rowIndex]
+      const value = overrides && Object.prototype.hasOwnProperty.call(overrides, name)
+        ? overrides[name] : (Array.isArray(row) ? row[i] : row[name])
+      return quoteCsv(value)
+    }).join(','))].join('\r\n')
     saveFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'query-preview.csv')
   }
 
   async function exportFullQuery() {
-    if (!usedSql || !result) return
+    if (!usedSql || !result || resultStale) return
     setSaving(false)
     await action.run(async signal => {
-      if (await downloadPrepared('/sql/export', '/sql/downloads', {sql: usedSql, sources, formula_safe: formulaSafe}, signal)) {
+      if (await downloadPrepared('/sql/export', '/sql/downloads', {sql: usedSql, sources, formula_safe: formulaSafe, allow_submicrosecond_loss: usedSubmicrosecondLoss, exclude_submicrosecond_fields: usedExcludeSubmicrosecondFields}, signal)) {
         onNotice?.(t('The CSV was sent to your browser downloads.', 'CSV 已交给浏览器下载。'))
       }
     })
@@ -2382,6 +2443,12 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
         <p className="tool-caption">{t('Read-only SQL. Use Ctrl+Space to complete tables and fields.', '只读 SQL。按 Ctrl+Space 补全表名和字段名。')}</p>
         <Field label={t('Preview limit', '预览上限')}><input type="number" min={1} max={9999} value={limit} onChange={e => setLimit(e.target.value)} /></Field>
       </div>
+      <details className="tool-details"><summary>{t('SQL precision options', 'SQL 精度选项')}</summary>
+        <p className="tool-caption">{t('SQL can reduce nanosecond durations and timezone-aware nanosecond timestamps to microseconds before calculating or comparing. This check covers each referenced dataset, even if the query does not use those fields.', 'SQL 在计算或比较前可能将纳秒时长和带时区纳秒时间降为微秒精度。此检查覆盖查询引用的整个数据集，即使查询未使用这些字段。')}</p>
+        <label className="tool-checkbox"><input type="checkbox" checked={excludeSubmicrosecondFields} onChange={event => {setExcludeSubmicrosecondFields(event.target.checked); if (event.target.checked) setAllowSubmicrosecondLoss(false)}}/>{t('Exclude precision-risk fields from SQL inputs', '从 SQL 输入中排除有精度风险的字段')}</label>
+        <p className="tool-caption">{t('Excluded fields are unavailable to the query, including SELECT *. A nested risk excludes its entire top-level field.', '被排除的字段无法参与查询，SELECT * 也不会包含这些字段；嵌套字段有风险时会排除整个顶层字段。')}</p>
+        <label className="tool-checkbox"><input type="checkbox" checked={allowSubmicrosecondLoss} onChange={event => {setAllowSubmicrosecondLoss(event.target.checked); if (event.target.checked) setExcludeSubmicrosecondFields(false)}}/>{t('Allow this possible precision loss for this query', '允许本次查询可能发生的精度损失')}</label>
+      </details>
       <Status action={action} t={t} cancellable={!saving} />
       <details className="tool-details"><summary>{t('Available tables', '可用数据表')}</summary><div className="tool-sql-list">
         {datasets.map(item => <button key={item.id} onClick={() => useQuery(`SELECT *\nFROM ${sqlIdentifier(item.alias)}\nLIMIT 100;`)}><Table2 size={14} /><code>{item.alias}</code><small>{item.columns.length} {t('fields', '个字段')}</small></button>)}
@@ -2397,10 +2464,17 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
       </div></details>}
     </Section>
     {result && <Section title={t('Query results', '查询结果')} actions={<>
-      <button disabled={action.busy || !result.save_token} onClick={() => execute(true)}>{t('Save as dataset', '保存为数据集')}</button>
-      <button disabled={!result.columns.length} onClick={exportQuery}><Download size={14} />{t('Export preview CSV', '导出预览 CSV')}</button>
-      <button disabled={action.busy || !usedSql} onClick={() => void exportFullQuery()}><Download size={14} />{t('Export full result CSV', '导出完整结果 CSV')}</button>
+      <button disabled={action.busy || resultStale || !result.save_token} onClick={() => execute(true)}>{t('Save as dataset', '保存为数据集')}</button>
+      <button disabled={action.busy || resultStale || !result.columns.length} onClick={exportQuery}><Download size={14} />{t('Export preview CSV', '导出预览 CSV')}</button>
+      <button disabled={action.busy || resultStale || !usedSql} onClick={() => void exportFullQuery()}><Download size={14} />{t('Export full result CSV', '导出完整结果 CSV')}</button>
     </>}>
+      {resultStale && <p className="error-banner" role="status">{t('The SQL text, precision option or an input dataset changed. This is the previous preview; run the query again before saving or exporting.', 'SQL 内容、精度选项或输入数据集已变化。当前是上一次预览，请重新运行后再保存或导出。')}</p>}
+      {usedSubmicrosecondLoss && <p className="error-banner" role="status">{t('This query was allowed to use inputs that may lose sub-microsecond precision in SQL. Review the affected fields and calculations before using this result.', '本次查询已允许输入在 SQL 中发生微秒以下的精度损失。使用结果前请核对受影响字段和计算。')}</p>}
+      {Boolean(result.excluded_fields?.length) && <div className="error-banner" role="status"><p>{t('These input fields were excluded from SQL and from SELECT *. CSV files do not include this notice; tell the recipient.', '以下输入字段已从 SQL 和 SELECT * 中排除。CSV 文件不含此说明，交接时请告知接收方。')}</p><ul>
+        {result.excluded_fields?.map(entry => <li key={entry.alias}>{entry.alias} · {entry.fields.join('、')}{entry.omitted > 0 && ` · ${t(`${entry.omitted} more fields`, `另有 ${entry.omitted} 个字段`)}`}{entry.names_truncated && ` · ${t('Some names are shortened', '部分名称已截短')}`}</li>)}
+      </ul></div>}
+      <details className="tool-details"><summary>{t('SQL used for this preview', '本次预览使用的 SQL')}</summary><pre className="tool-sql-preview-query" tabIndex={0} role="region" aria-label={t('Executed SQL', '已执行的 SQL')}>{usedSql}</pre></details>
+      {sources.length > 0 && <p className="tool-caption">{t('Input revisions', '输入版本')}：{sources.map(source => `${datasets.find(item => item.id === source.id)?.alias ?? source.id} · ${t('revision', '版本')} ${source.revision}`).join('；')}</p>}
       <label className="tool-checkbox"><input type="checkbox" checked={formulaSafe} onChange={event => setFormulaSafe(event.target.checked)} />{t('Protect spreadsheet formula-like text in full CSV export (adds apostrophes)', '完整 CSV 导出时保护类似公式的文本（会添加单引号）')}</label>
       {result.truncated && <p className="tool-caption" role="status">
         {result.truncation_reason === 'size_limit'
@@ -2410,8 +2484,8 @@ function SQL({ dataset, datasets, onDataset, onNotice, t }: Context) {
       </p>}
       {!result.truncated && !result.save_token && <p className="tool-caption" role="status">{t('This preview is too large to save in memory. Narrow the query or export the full result.', '此预览过大，无法在内存中保存为数据集；请缩小查询范围或导出完整结果。')}</p>}
       <p className="tool-caption">{t('Full export runs the query again against the same source revisions. Functions such as random() can produce different values. Use ORDER BY with a unique tie-breaker when the output order or a LIMIT must be repeatable.', '完整导出会基于相同来源版本重新执行查询。random() 等函数可能产生不同的值。需要重现输出顺序或 LIMIT 结果时，请用 ORDER BY 和唯一字段确定排序。')}</p>
-      <p className="tool-caption">{t('CSV represents non-finite numbers and binary values as text. Formula-like text is not modified; use the converter for spreadsheet-safe export.', 'CSV 将非有限数值和二进制值表示为文本。类似公式的文本不会自动修改；如需表格安全导出，请使用转换器。')}</p>
-      <DataTable t={t} result={{...result, rows: result.rows.slice(pageStart, pageStart + pageSize), truncated: false, total: undefined}} />
+      <p className="tool-caption">{t('CSV represents non-finite numbers and binary values as text. Preview CSV leaves formula-like text unchanged; full CSV uses the selected protection setting.', 'CSV 将非有限数值和二进制值表示为文本。预览 CSV 不修改类似公式的文本；完整 CSV 使用上方选择的保护设置。')}</p>
+      <DataTable t={t} result={{...result, rows: previewRows ?? [], truncated: false, total: undefined}} />
       {result.rows.length > pageSize && <div className="tool-actions">
         <button disabled={previewPage === 0} onClick={() => setPreviewPage(page => page - 1)}>{t('Previous page', '上一页')}</button>
         <span role="status">{t(
@@ -2496,6 +2570,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise,
   const [previewVersions, setPreviewVersions] = useState<ChangeResult['input_versions']>()
   const [pipelinePreviewToken, setPipelinePreviewToken] = useState<string>()
   const taskId = useRef('')
+  const [taskMissing, setTaskMissing] = useState(false)
   const awaitingTask = useRef(false)
   const previewOperation = useRef('')
   const cancelRequested = useRef(false)
@@ -2521,15 +2596,17 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise,
   const signature = JSON.stringify([dataset.revision, secondaryRevisions, config])
   const hasUnappliedStepInputOptions = config.steps.some(step => step.input_options_pending === true)
   const invalidOutputPath = Boolean(format && !config.output?.path.trim())
-  const taskStorageKey = `datakit.pipeline-task.${dataset.id}`
-
   async function followPipelineJob(id: string, signal: AbortSignal) {
     while (!signal.aborted) {
       const response = await fetch(`/api/pipeline-jobs/${id}`, {signal})
       if (!response.ok) {
-        if (response.status === 404) rememberTask('')
+        if (response.status === 404) {
+          setTaskMissing(true)
+          throw new Error(t('Task not found yet. The original request may still be starting; check again and review workspace task history before forgetting it.', '暂未找到任务。原请求可能仍在启动；请再次检查，并在清除记录前查看工作区任务历史。'))
+        }
         throw new Error(await responseError(response))
       }
+      setTaskMissing(false)
       const job = await response.json() as PipelineJob
       setJobProgress(job)
       if (job.state === 'succeeded' && job.phase === 'complete; task status could not be saved') {
@@ -2542,19 +2619,24 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise,
   }
 
   function rememberTask(id: string) {
+    const previous = taskId.current
     taskId.current = id
-    try {
-      if (id) sessionStorage.setItem(taskStorageKey, id)
-      else sessionStorage.removeItem(taskStorageKey)
-    } catch { /* Storage can be disabled by the browser. */ }
+    trackPipelineTask(browserTaskStore('sessionStorage'), browserTaskStore('localStorage'), dataset.id, Boolean(orderExercise), previous, id)
   }
 
   async function finishTask(id: string, signal: AbortSignal) {
     const job = await followPipelineJob(id, signal)
     if (!job) return undefined
-    if (orderExercise && job.state === 'succeeded' && job.result?.delivery_task) {
-      // Reopen the completed receipt in this tab without running the task again.
-      taskId.current = ''
+    if (job.state === 'succeeded' && job.result?.dataset?.id !== dataset.id) {
+      rememberTask('')
+      if (orderExercise) forgetCompletedExercise(browserTaskStore('localStorage'), dataset.id, id)
+      throw new Error(t('The saved task belongs to a different dataset or its result is unavailable.', '保存的任务属于其他数据集或其结果不可用。'))
+    }
+    if (orderExercise && job.state === 'succeeded' && job.result?.dataset && job.result.delivery_task === id) {
+      const saved = saveCompletedExercise(browserTaskStore('localStorage'), dataset.id,
+        {id, revision: job.result.dataset.revision, created_at: job.created_at})
+      if (!saved) taskId.current = '' // Preserve the session pointer when persistent storage is unavailable.
+      else rememberTask('')
     } else {
       rememberTask('')
     }
@@ -2747,8 +2829,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise,
   }
 
   useEffect(() => {
-    let storedId = ''
-    try { storedId = sessionStorage.getItem(taskStorageKey) || '' } catch { /* Storage can be disabled by the browser. */ }
+    const storedId = findPipelineTask(browserTaskStore('sessionStorage'), browserTaskStore('localStorage'), dataset.id, Boolean(orderExercise))
     if (storedId) {
       taskId.current = storedId
       void resumeTask(storedId)
@@ -2785,6 +2866,7 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise,
 
   const currentResult = result?.dataset || reviewed === signature ? result : undefined
   const deliveryTask = currentResult?.delivery_task
+  const historicalResult = Boolean(currentResult?.dataset && currentResult.dataset.revision !== dataset.revision)
   useEffect(() => {
     if (orderExercise && deliveryTask) deliveryButton.current?.focus()
   }, [orderExercise, deliveryTask])
@@ -2865,18 +2947,27 @@ function Pipeline({ dataset, datasets, lang, onDataset, onNotice, orderExercise,
         <button disabled={action.busy || Boolean(taskId.current) || invalidOutputPath || Boolean(orderExercise && !steps.length)} onClick={() => run(true)}>{t('Preview pipeline', '预览流水线')}</button>
         <button className="primary" disabled={action.busy || Boolean(taskId.current) || invalidOutputPath || reviewed !== signature || !previewVersions || !steps.length || currentResult?.quality_gate?.passed === false} onClick={() => run(false)}><Play size={15} />{t('Apply pipeline', '应用流水线')}</button>
         {taskId.current && !action.busy && <button onClick={() => void resumeTask(taskId.current)}>{t('Check previous task', '查询上一次任务')}</button>}
+        {taskMissing && taskId.current && !action.busy && <button onClick={() => {
+          if (!window.confirm(t('Forgetting this reference does not cancel the original request, which might still start. Check workspace task history before running another operation. Forget this reference?', '清除记录不会取消原请求，原任务仍可能启动。请在再次操作前检查工作区任务历史。是否清除这条记录？'))) return
+          const id = taskId.current
+          rememberTask('')
+          if (orderExercise) forgetCompletedExercise(browserTaskStore('localStorage'), dataset.id, id)
+          setTaskMissing(false); setJobProgress(undefined); action.clearError()
+        }}>{t('Forget task reference', '清除任务记录')}</button>}
       </div>
+      {taskMissing && taskId.current && <p className="tool-caption">{t('Unconfirmed task', '待确认任务')} · <code>{taskId.current}</code></p>}
       {invalidOutputPath && <p className="tool-error" role="alert">{t('Enter a CLI output path.', '请输入 CLI 输出路径。')}</p>}
       <Status action={action} t={t} cancellable={cancellable && jobProgress?.state !== 'committing'} onCancel={cancelPipeline} />
       {action.busy && jobProgress && <p className="tool-caption" role="status">{t('Task progress', '任务进度')} · {jobProgress.progress}% · {pipelinePhase(jobProgress.phase, t)}</p>}
     </Section>
     {currentResult && <Section title={t('Pipeline result', '流水线结果')} actions={<>
       <button onClick={() => saveJSON({ report: currentResult.report, quality: currentResult.quality, profile: currentResult.profile, output_policy: currentResult.output_policy }, 'pipeline-report.json')}><Download size={14} />{t('Export report', '导出报告')}</button>
-      {currentResult.dataset && currentResult.output_policy && <button disabled={action.busy} onClick={exportResult}><Download size={14} />{t('Export data', '导出数据')}</button>}
+      {currentResult.dataset && currentResult.output_policy && <button disabled={action.busy || historicalResult} onClick={exportResult}><Download size={14} />{t('Export data', '导出数据')}</button>}
       {deliveryTask && <button ref={deliveryButton} disabled={action.busy} onClick={() => void exportDelivery(deliveryTask)}><Download size={14} />{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
       {deliveryTask && onVerifyDelivery && <button onClick={event => onVerifyDelivery(event.currentTarget)}><ShieldCheck size={14} />{t('Verify delivery ZIP', '核验交付 ZIP')}</button>}
     </>}>
       {currentResult.dataset && <>
+        {historicalResult && <p role="status">{t('This result is from an earlier dataset revision. The delivery ZIP can be recovered if its original snapshot is still retained.', '此结果来自数据集的较早版本。如果原始快照仍被保留，可找回交付 ZIP。')}</p>}
         <p className="tool-caption" role="status">{t(
           `Saved ${currentResult.dataset.name}, revision ${currentResult.dataset.revision} · ${currentResult.dataset.rows.toLocaleString()} rows.`,
           `已保存 ${currentResult.dataset.name} 的版本 ${currentResult.dataset.revision} · ${currentResult.dataset.rows.toLocaleString()} 行。`,

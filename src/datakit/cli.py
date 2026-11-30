@@ -21,12 +21,14 @@ from .analytics import quality_issue_rows
 from .analytics import validate as check_quality
 from .cleaning import transform
 from .comparison_receipt import (
-    read_comparison_receipt, read_comparison_schema, reproduce_comparison_export as reproduce_export,
-    summarize_comparison_changes, verify_comparison_export, verify_comparison_schema,
+    read_comparison_input_reviews, read_comparison_receipt, read_comparison_schema, reproduce_comparison_export as reproduce_export,
+    summarize_comparison_changes, verify_comparison_export, verify_comparison_input_reviews, verify_comparison_schema,
 )
+from .conversion_receipt import read_conversion_receipt, verify_conversion_export
 from .delivery import capture_input, json_digest, pipeline_identity, verify_delivery, write_delivery
 from .errors import PipelineInputError, error_code, error_message
 from .files import _format, export_file, quality_source_locations, read_file, snapshot_sqlite
+from .import_review import import_finding_summary
 from .pipeline import run_pipeline
 from .serialization import browser_json_data, json_data
 from .store import Workspace, page
@@ -380,7 +382,17 @@ def backup(output: Annotated[Path, typer.Argument()],
            workspace: Annotated[Path | None, typer.Option("--workspace", "-w")] = None):
     """Create a checksummed workspace backup archive."""
     root = workspace or user_data_path("HANZIVA DataKit")
-    emit(Workspace(root).backup(output))
+    destination = output.expanduser().resolve()
+    if destination.is_relative_to(root.expanduser().resolve()):
+        raise ValueError('Store workspace backups outside the workspace directory.')
+    if output.expanduser().is_symlink() or destination.exists():
+        raise FileExistsError(f'Backup destination already exists: {destination}')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    current = Workspace(root, migration_backup_dir=destination.parent)
+    result = current.backup(destination)
+    if current.migrated_this_run:
+        result['pre_migration_backup'] = current.pre_migration_backup
+    emit(result)
 
 
 @app.command()
@@ -389,6 +401,20 @@ def restore(archive: Annotated[Path, typer.Argument(exists=True, dir_okay=False,
             workspace: Annotated[Path, typer.Option("--workspace", "-w")]):
     """Restore a verified backup into a new or empty workspace directory."""
     emit(Workspace.restore(archive, workspace))
+
+
+@app.command('verify-backup')
+@action
+def verify_workspace_backup(
+    archive: Input,
+    expected_sha256: Annotated[str | None, typer.Option('--expected-sha256', help='Compare an independently supplied backup checksum.')] = None,
+    scratch: Annotated[Path | None, typer.Option('--scratch', help='Existing directory for temporary verification files.')] = None,
+    deep: Annotated[bool, typer.Option('--deep', help='Read all snapshot data and verify page checksums when present.')] = False,
+):
+    """Verify a workspace backup without replacing or creating a workspace."""
+    if scratch is not None and not scratch.is_dir():
+        raise ValueError('Choose an existing directory for temporary verification files.')
+    emit(Workspace.verify_backup(archive, scratch_root=scratch, expected_sha256=expected_sha256, deep=deep))
 
 
 @app.command()
@@ -463,8 +489,11 @@ def run(pipeline: Input, source: Annotated[Path | None, typer.Option("--input", 
                 raise
             for item in findings[previous:]:
                 item['source'] = str(path)
+            observed = findings[previous:]
+            summary = import_finding_summary([item for item in observed if 'invalid_count' in item], observed)
             inputs.append(receipt | {'binding': binding, 'selection': selection or (options or {}).get('selection'),
-                                     'rows': frame.height, 'import_settings_sha256': json_digest(options or {})})
+                                     'rows': frame.height, 'import_settings_sha256': json_digest(options or {}),
+                                     **({'accepted_import_findings': summary} if summary else {})})
             return frame
 
         result, details = run_pipeline(
@@ -531,6 +560,23 @@ def verify_comparison_export_file(
         raise typer.Exit(3)
 
 
+@app.command('verify-conversion-export')
+@action
+def verify_conversion_export_file(
+    source: Input,
+    receipt: Annotated[Path, typer.Option('--receipt', help='Conversion receipt JSON.')],
+):
+    """Compare a conversion file or ZIP with its separately saved receipt."""
+    if receipt.stat().st_size > 1024 * 1024:
+        raise ValueError('Choose a receipt up to 1 MiB.')
+    document = read_conversion_receipt(receipt.read_text(encoding='utf-8-sig'))
+    with source.open('rb') as stream:
+        result = verify_conversion_export(stream, document)
+    emit(result)
+    if not result['matched']:
+        raise typer.Exit(3)
+
+
 @app.command('summarize-comparison-export')
 @action
 def summarize_comparison_export_file(source: Input):
@@ -546,6 +592,21 @@ def verify_comparison_schema_file(source: Input, receipt: Annotated[Path, typer.
     if source.stat().st_size > 512 * 1024 * 1024:
         raise ValueError('Choose a comparison input schema of 512 MiB or less.')
     result = verify_comparison_schema(read_comparison_schema(source.read_text(encoding='utf-8-sig')), load_json(receipt))
+    emit(result)
+    if not result['matched']:
+        raise typer.Exit(3)
+
+
+@app.command('verify-comparison-input-review')
+@action
+def verify_comparison_input_review_file(source: Input, receipt: Annotated[Path, typer.Option('--receipt', help='Comparison export receipt JSON.')]):
+    """Verify a separately saved import review against its export receipt."""
+    if source.stat().st_size > 1024 * 1024:
+        raise ValueError('Choose a comparison input review of 1 MiB or less.')
+    if receipt.stat().st_size > 1024 * 1024:
+        raise ValueError('Choose a receipt up to 1 MiB.')
+    result = verify_comparison_input_reviews(read_comparison_input_reviews(source.read_text(encoding='utf-8-sig')),
+                                             read_comparison_receipt(receipt.read_text(encoding='utf-8-sig')))
     emit(result)
     if not result['matched']:
         raise typer.Exit(3)
@@ -573,12 +634,14 @@ def reproduce_comparison_export(
 def serve(
     port: Annotated[int, typer.Option(min=1, max=65535)] = 18765,
     workspace: Path | None = None,
+    migration_backup_dir: Annotated[Path | None, typer.Option('--migration-backup-dir',
+        help='Existing directory for the automatic pre-upgrade backup.')] = None,
 ):
     """Start the local workbench on http://127.0.0.1:18765."""
     import uvicorn
     from .api import create_app
 
-    uvicorn.run(create_app(workspace), host="127.0.0.1", port=port, proxy_headers=False)
+    uvicorn.run(create_app(workspace, migration_backup_dir=migration_backup_dir), host="127.0.0.1", port=port, proxy_headers=False)
 
 
 @app.command()

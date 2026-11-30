@@ -1,6 +1,19 @@
 import type { Lang } from './client'
 
 const known: Record<string, string> = {
+  'A workspace backup is already being prepared or downloaded. Try again shortly.': '已有工作区备份正在准备或下载，请稍后再试。',
+  'A workspace backup is already being verified. Try again shortly.': '已有工作区备份正在核验，请稍后再试。',
+  'An expected backup SHA-256 must contain 64 hexadecimal characters.': '预期备份 SHA-256 须为 64 位十六进制字符。',
+  'The backup SHA-256 does not match the expected checksum.': '备份 SHA-256 与预期校验值不一致。',
+  'The restored workspace catalog is corrupt or incomplete.': '备份中的工作区目录已损坏或不完整。',
+  'Workspace backup exceeds the restore size or file-count limit.': '工作区备份超过恢复允许的大小或文件数量上限。',
+  'This workspace backup download has expired or was already used. Prepare it again.': '此备份下载已过期或已使用，请重新准备备份。',
+  'Choose a valid conversion receipt JSON.': '请选择有效的转换回执 JSON。',
+  'The conversion receipt is incomplete or invalid.': '转换回执不完整或无效。',
+  'Conversion files exceed the verification size limit.': '转换文件超过核验大小上限。',
+  'Choose a conversion file of 512 MiB or less.': '请选择不超过 512 MiB 的转换文件。',
+  'The conversion ZIP must contain at most 500 unique regular, unencrypted files.': '转换 ZIP 须包含不超过 500 个不重名的普通、未加密文件。',
+  'The conversion ZIP is damaged or invalid.': '转换 ZIP 已损坏或无效。',
   'The current row cannot be aligned with the original import.': '当前记录无法与原始导入行可靠对齐，请通过键值对比核对。',
   'Source cell review requires a recorded CSV, TSV, or Excel import.': '核对原值需要有来源记录的 CSV、TSV 或 Excel 导入。',
   'The original file records could not be aligned with the import.': '原文件记录无法与导入数据可靠对齐。',
@@ -13,12 +26,26 @@ const known: Record<string, string> = {
   'Original files exceed the comparison replay size limit.': '原始文件合计超出对比复算上限。',
   'Comparison replay inputs exceed the processing size limit.': '对比复算输入超出处理大小上限。',
   'Choose duplicate review key fields explicitly.': '请明确选择重复记录的复核键字段。',
+  'Choose whether to allow SQL sub-microsecond precision loss.': '请选择是否允许 SQL 丢失微秒以下精度。',
+  'Choose either excluding SQL precision-risk fields or accepting precision loss, not both.': '请选择排除 SQL 精度风险字段或接受精度损失，不能同时选择。',
+  'SQL interval results cannot be represented as a DataKit dataset. Cast them to text explicitly; SQL may already have lost sub-microsecond precision.': 'SQL 时长结果无法直接表示为 DataKit 数据集。可明确转换为文本；SQL 处理时可能已经丢失微秒以下精度。',
   'Choose distinct duplicate review key fields.': '请选择不同的重复记录复核键字段。',
   'Choose a valid duplicate review page.': '请选择有效的复核页。',
   'The selected duplicate group is out of range.': '所选重复组已超出范围。',
   'Provide a list of duplicate review decisions.': '请提供重复记录复核决定。',
   'Every duplicate decision needs valid group and retained record fingerprints.': '每项决定均需指定有效的重复组及保留记录指纹。',
   'Every duplicate decision needs a reason of 1 to 1000 characters.': '每项决定均需记录 1 至 1000 个字符的保留依据。',
+  'Choose a reviewed duplicate decision method.': '请选择已复核的重复记录决定方法。',
+  'Choose a valid reviewed cleaning history step.': '请选择有效的已复核清洗历史步骤。',
+  'The selected cleaning history step is no longer available.': '所选清洗历史步骤已不可用。',
+  'Choose a reviewed duplicate cleaning history step.': '请选择逐组确认的重复记录清洗步骤。',
+  'The input snapshot for this reviewed cleaning step is no longer retained.': '此清洗步骤的操作前快照已不再保留，无法重新生成明细。请查找之前导出的明细或工作区备份。',
+  'Choose a valid reviewed pipeline history step.': '请选择有效的流水线复核步骤。',
+  'This pipeline did not record the information needed to recover duplicate decisions.': '此流水线没有记录恢复重复决定所需的信息，请查找此前导出的明细。',
+  'A recorded pipeline input snapshot is no longer retained.': '流水线记录的输入快照已不再保留，请查找此前导出的明细或备份。',
+  'The recovered duplicate decisions differ from the recorded pipeline run. No report was downloaded.': '重建的重复决定与原流水线运行记录不一致，未下载明细。',
+  'Every duplicate decision needs a positive identical-record occurrence.': '每项决定均需指定同内容记录的正整数出现序号。',
+  'Use reviewed_occurrence for decisions that select an identical-record occurrence.': '选择同内容记录的出现序号时必须使用 reviewed_occurrence 方法。',
   'Provide only one decision per duplicate group.': '每个重复组只能有一项决定。',
   'Some approved duplicate groups are no longer present. Review the current input.': '部分已确认的重复组已变化，请复核当前输入。',
   'Edit by key requires a nonempty match of fields to non-null values and no row index.': '按键编辑需要至少一个非空值的键字段，且不能指定行位置。',
@@ -35,6 +62,18 @@ const known: Record<string, string> = {
   'Pipeline settings changed after preview. Preview the pipeline again before applying it.': '流水线设置在预览后发生变化，请重新预览后再应用。',
   'Conversion settings or inputs changed after preview. Preview again before exporting.': '转换设置或输入在预览后发生变化，请重新预览后再导出。',
   'The task could not be scheduled. Retry the pipeline.': '无法安排流水线任务，请重试。',
+  'A snapshot operation record is unreadable; history cleanup was not performed.': '快照操作记录无法读取，未执行历史清理。',
+  'A task recovery record is unreadable; history cleanup was not performed.': '任务恢复记录无法读取，未执行历史清理。',
+  'A completed comparison export receipt is required to recover the file.': '需要已完成的对比导出回执才能恢复文件。',
+  'This comparison receipt does not contain enough information to recover the file.': '此对比回执缺少恢复文件所需的信息。',
+  'A recorded comparison input snapshot is no longer retained.': '记录的对比输入快照已不再保留。',
+  'The regenerated comparison differs from the original receipt. Run the comparison again; do not treat it as the original file.': '重新生成的对比明细与原回执不同。请重新对比；不要将其视为原文件。',
+  'A completed conversion receipt is required to recover the file.': '需要已完成的格式转换回执才能恢复文件。',
+  'This conversion receipt does not contain enough information to recover the file.': '此转换回执缺少恢复文件所需的信息。',
+  'The recorded conversion input snapshot is no longer retained.': '记录的转换输入快照已不再保留。',
+  'The recorded conversion did not accept the current merge warnings. Preview and export again.': '原转换记录未接受当前合并警告，请重新预览并导出。',
+  'The regenerated conversion differs from the original receipt. Preview and export again; do not treat it as the original file.': '重新生成的转换结果与原回执不同。请重新预览并导出；不要将其视为原文件。',
+  'This worksheet was imported by an earlier version. Reload the page to review completed worksheets before continuing.': '此工作表由旧版本导入。请刷新页面，核对已完成的工作表后继续。',
   'This import was already committed with different settings.': '该导入已按不同设置完成，请刷新工作区并检查结果。',
   'This import was committed, but its dataset was removed.': '该导入已完成，但对应数据集已被移除。',
   'The staged source changed. Select the original file again.': '暂存文件已变化，请重新选择原始文件。',
@@ -214,13 +253,21 @@ const known: Record<string, string> = {
   'Provide up to 100 field-specific comparison tolerances.': '最多可设置 100 个字段容差。',
   'Excel formulas use cached values. Review the formula warnings and explicitly accept the cached values before import.': 'Excel 公式使用缓存值。导入前请检查公式警告并明确接受缓存值。',
   'Formula cache acceptance must be a boolean.': '公式缓存接受状态必须是布尔值。',
-  'Excel warning acceptance must be a boolean.': 'Excel 警告接受状态必须是布尔值。',
+  'Import warning acceptance must be a boolean.': '导入警告接受状态必须是布尔值。',
+  'Some values cannot be converted and will become null. Review the conversion warnings and explicitly accept them before import.': '部分值无法转换，将变为空值。请检查转换警告并在导入前明确接受。',
+  'Some source values change during type inference. Review the affected fields and explicitly accept the changes before import.': '部分来源值在类型推断时发生变化。请检查受影响字段，并在导入前明确接受这些变化。',
+  'This import belongs to a different workspace. Reopen that workspace to continue.': '此导入属于另一个工作区，请重新打开原工作区后继续。',
   'Excel error cells need review. Explicitly accept them before import.': '请检查 Excel 错误单元格并在导入前明确接受。',
   'This comparison change encoding version is not supported.': '不支持此对比明细编码版本。',
   'Choose a valid comparison input schema JSON.': '请选择有效的对比输入字段类型 JSON。',
   'The comparison input schema digest is invalid.': '对比输入字段类型摘要无效。',
   'The input schemas do not match the receipt digest.': '输入字段类型与回执中的摘要不一致。',
   'This receipt does not record an input schema digest.': '此回执没有记录输入字段类型摘要。',
+  'Choose a valid comparison input review JSON.': '请选择有效的对比输入导入复核记录 JSON。',
+  'The comparison input review digest is invalid.': '对比输入导入复核记录摘要无效。',
+  'The input reviews do not match the receipt digest.': '输入导入复核记录与回执中的摘要不一致。',
+  'This receipt does not record an input review digest.': '此回执没有记录导入复核记录摘要。',
+  'Choose a comparison input review of 1 MiB or less.': '请选择不超过 1 MiB 的对比输入导入复核记录。',
   'Comparison export receipt exceeds the size limit. Use shorter field names or filters.': '对比导出回执超过大小限制，请使用较短的字段名或筛选条件。',
   'Provide units only for field-specific tolerances, with 1–64 printable characters each.': '只能为已设置容差的字段填写单位，每个单位须为 1–64 个可显示字符。',
   'Each tolerance unit must contain 1–64 printable characters.': '每个容差单位须为 1–64 个可显示字符。',
@@ -343,6 +390,10 @@ export function localizeError(message: string, lang?: Lang): string {
 
   let match = message.match(/^SQL query exceeded the ([\d.]+)-second execution limit\.$/)
   if (match) return `SQL 查询超过 ${match[1]} 秒执行时限。`
+  match = message.match(/^SQL inputs contain nanosecond durations or timezone-aware nanosecond timestamps \(([\s\S]*)\)\. SQL may lose sub-microsecond precision, including in comparisons\. Explicitly allow this risk before querying\.$/)
+  if (match) return `SQL 输入包含纳秒时长或带时区纳秒时间（${match[1]}），比较和计算可能丢失微秒以下精度。请打开“SQL 精度选项”，选择排除风险字段或明确接受风险。`
+  match = message.match(/^SQL input (.+) has no fields left after excluding precision-risk fields\.$/)
+  if (match) return `SQL 输入 ${match[1]} 排除精度风险字段后没有剩余字段。`
   match = message.match(/^Analysis exceeds the ([\d,]+)-group limit\. Filter rows or choose grouping fields with fewer distinct values\.$/)
   if (match) return `分析超过 ${match[1]} 组上限，请先筛选数据或选择不同值较少的分组字段。`
   match = message.match(/^(Join|Append) would produce ([\d,]+) rows across ([\d,]+) fields and exceed the processing (limit|size estimate)\. Reduce the inputs or deduplicate the join keys\.$/)
@@ -354,6 +405,7 @@ export function localizeError(message: string, lang?: Lang): string {
   match = message.match(/^Duplicate candidates at input record (\d+) need review\.$/)
   if (match) return `请复核从输入记录 ${match[1]} 开始的重复候选记录。`
   match = message.match(/^The approved duplicate at input record (\d+) is no longer present\.$/)
+  if (!match) match = message.match(/^The approved duplicate occurrence at input record (\d+) is no longer present\.$/)
   if (match) return `输入记录 ${match[1]} 所在的重复组中，已找不到确认保留的记录。`
   match = message.match(/^Edit by key needs exactly one record for (.*)\. Found (\d+)\.$/)
   if (match) return `按键编辑要求 ${match[1]} 恰好匹配 1 条记录，实际匹配 ${match[2]} 条。`
@@ -433,6 +485,14 @@ export function localizeError(message: string, lang?: Lang): string {
   if (match) return `工作区快照 ${match[1]} 缺失或无法读取。`
   match = message.match(/^Snapshot row count does not match the catalog: (.*)$/)
   if (match) return `快照行数与目录不匹配：${match[1]}`
+  match = message.match(/^Snapshot data cannot be read: (.*)$/)
+  if (match) return `快照数据无法完整读取：${match[1]}`
+  match = message.match(/^Snapshot checksum differs from its recorded version: (.*)$/)
+  if (match) return `快照与创建时的校验值不一致：${match[1]}`
+  match = message.match(/^Snapshot changed during verification: (.*)$/)
+  if (match) return `核验期间快照发生变化：${match[1]}。请重试或恢复备份。`
+  match = message.match(/^Snapshot column could not be read: (.*)$/)
+  if (match) return `快照字段无法读取：${match[1]}`
   match = message.match(/^Snapshot schema does not match the catalog: (.*)$/)
   if (match) return `快照结构与目录不匹配：${match[1]}`
   match = message.match(/^Backup size metadata does not match (.*)\.$/)

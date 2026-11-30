@@ -44,12 +44,19 @@ export default function ComparisonVerificationDialog({lang, onClose}: {lang: Lan
   const [sources, setSources] = useState<File[]>([])
   const [schemaFile, setSchemaFile] = useState<File>()
   const [schemaResult, setSchemaResult] = useState<{matched: boolean; expected: string; actual: string}>()
+  const [reviewFile, setReviewFile] = useState<File>()
+  const [reviewResult, setReviewResult] = useState<{matched: boolean; expected: string; actual: string; input_reviews: {side: string; snapshot_position: number; root_import: {scope: string; name?: string; accepted_import_findings?: {items?: {kind: string; column: string; count: number}[]; omitted?: number}}}[]}>()
   const [expectedSources, setExpectedSources] = useState<string[]>([])
   const [result, setResult] = useState<Verification>()
   const [summary, setSummary] = useState<ChangeSummary>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
+  const findingNames: Record<string, string> = {
+    invalid_conversion: t('Conversion failures', '转换失败'), numeric_representation: t('Numeric value or spelling changed', '数值或写法发生变化'),
+    json_representation: t('JSON value or structure changed', 'JSON 值或结构发生变化'), xlsx_formula_cache: t('Formula caches', '公式缓存'),
+    xlsx_error_cell: t('Excel error cells', 'Excel 错误单元格'),
+  }
 
   useEffect(() => {
     dialog.current?.showModal()
@@ -74,7 +81,7 @@ export default function ComparisonVerificationDialog({lang, onClose}: {lang: Lan
     if (busy) return
     const controller = new AbortController()
     active.current = controller
-    setBusy(true); setResult(undefined); setSummary(undefined); setSchemaResult(undefined); setError('')
+    setBusy(true); setResult(undefined); setSummary(undefined); setSchemaResult(undefined); setReviewResult(undefined); setError('')
     try {
       await work(controller.signal)
     } catch (reason) {
@@ -139,6 +146,18 @@ export default function ComparisonVerificationDialog({lang, onClose}: {lang: Lan
     })
   }
 
+  async function verifyReview() {
+    if (!receipt || !reviewFile) return
+    await perform(async signal => {
+      if (receipt.size > 1024 * 1024 || reviewFile.size > 1024 * 1024) throw new Error(t('Choose files up to 1 MiB each.', '请选择各不超过 1 MiB 的文件。'))
+      const data = new FormData()
+      data.append('file', reviewFile); data.append('receipt_json', await receipt.text())
+      if (signal.aborted) return
+      const current = await request<NonNullable<typeof reviewResult>>('/comparison-exports/verify-input-review', data, 'POST', signal)
+      if (!signal.aborted) setReviewResult(current)
+    })
+  }
+
   return <dialog ref={dialog} className="dialog delivery-verification-dialog" aria-labelledby={title}
     onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); close()}}>
     <header><div className="dialog-icon"><ShieldCheck size={19}/></div><div>
@@ -150,12 +169,18 @@ export default function ComparisonVerificationDialog({lang, onClose}: {lang: Lan
         <label>{t('Comparison JSONL', '对比 JSONL 文件')}<input type="file" accept=".jsonl,.ndjson,application/x-ndjson" disabled={busy}
           onChange={event => {setFile(event.currentTarget.files?.[0]); setResult(undefined); setSummary(undefined); setError('')}}/></label>
         <label>{t('Export receipt JSON', '导出回执 JSON')}<input type="file" accept=".json,application/json" disabled={busy}
-          onChange={event => {setReceipt(event.currentTarget.files?.[0]); setExpectedSources([]); setResult(undefined); setSummary(undefined); setSchemaResult(undefined); setError('')}}/></label>
+          onChange={event => {setReceipt(event.currentTarget.files?.[0]); setExpectedSources([]); setResult(undefined); setSummary(undefined); setSchemaResult(undefined); setReviewResult(undefined); setError('')}}/></label>
         <details>
           <summary>{t('Verify input field types', '核验输入字段类型')}</summary>
           <p>{t('Select the field types file downloaded from task history and the export receipt.', '选择从任务历史下载的输入字段类型文件与导出回执。')}</p>
           <label>{t('Input field types JSON', '输入字段类型 JSON')}<input type="file" accept=".json,application/json" disabled={busy} onChange={event => {setSchemaFile(event.currentTarget.files?.[0]); setSchemaResult(undefined)}}/></label>
           <button type="button" disabled={busy || !receipt || !schemaFile} onClick={() => void verifySchema()}>{t('Verify field types', '核验字段类型')}</button>
+        </details>
+        <details>
+          <summary>{t('Verify input import review', '核验输入导入复核记录')}</summary>
+          <p>{t('Select the review downloaded from task history and its export receipt.', '选择从任务历史下载的导入复核记录及对应导出回执。')}</p>
+          <label>{t('Input import review JSON', '输入导入复核记录 JSON')}<input type="file" accept=".json,application/json" disabled={busy} onChange={event => {setReviewFile(event.currentTarget.files?.[0]); setReviewResult(undefined)}}/></label>
+          <button type="button" disabled={busy || !receipt || !reviewFile} onClick={() => void verifyReview()}>{t('Verify import review', '核验导入复核记录')}</button>
         </details>
         <details>
           <summary>{t('Reproduce from original files', '从原始文件复算')}</summary>
@@ -187,6 +212,16 @@ export default function ComparisonVerificationDialog({lang, onClose}: {lang: Lan
           </details>}
         </section>}
         {schemaResult && <section role="status"><strong>{schemaResult.matched ? t('Field types match the receipt', '字段类型与回执一致') : t('Field types do not match the receipt', '字段类型与回执不一致')}</strong><p>{t('Calculated digest', '计算的摘要')}：<code>{schemaResult.actual}</code></p><p>{t('Receipt digest', '回执摘要')}：<code>{schemaResult.expected}</code></p><p>{t('This does not authenticate the sender.', '这不能验证发送方身份。')}</p></section>}
+        {reviewResult && <section role="status"><strong>{reviewResult.matched ? t('Import review matches the receipt', '导入复核记录与回执一致') : t('Import review differs from the receipt', '导入复核记录与回执不一致')}</strong>
+          <p>{t('Calculated digest', '计算的摘要')}：<code>{reviewResult.actual}</code></p><p>{t('Receipt digest', '回执摘要')}：<code>{reviewResult.expected}</code></p>
+          <p>{t('This checks recorded metadata, not original files, business decisions or sender identity.', '此处仅核对记录的元数据，不验证原文件、业务决定或发送方身份。')}</p>
+          {reviewResult.input_reviews.map((review, index) => <div key={index}><p>{review.side === 'old' ? t('Original input', '原始输入') : t('New input', '新版输入')} · {t('Snapshot step', '快照步骤')} {review.snapshot_position} · {review.root_import.name || t('Source unavailable', '来源不可用')}</p>
+            {review.root_import.scope === 'root_import_only' && <p>{t('Root import only; earlier joined sources are not fully listed.', '仅包含根导入，未完整列出之前的关联来源。')}</p>}
+            {review.root_import.scope === 'unavailable' && <p>{t('Root import information was unavailable.', '根导入信息不可用。')}</p>}
+            {Array.isArray(review.root_import.accepted_import_findings?.items) && <ul>{review.root_import.accepted_import_findings.items.slice(0, 100).map((item, itemIndex) => <li key={itemIndex}>{item.column} · {findingNames[item.kind] || t('Other finding', '其他异常')} · {item.count.toLocaleString()}</li>)}</ul>}
+            {typeof review.root_import.accepted_import_findings?.omitted === 'number' && review.root_import.accepted_import_findings.omitted > 0 && <p>{t(`${review.root_import.accepted_import_findings.omitted} findings omitted.`, `省略 ${review.root_import.accepted_import_findings.omitted} 条异常。`)}</p>}
+          </div>)}
+        </section>}
         {summary && <section role="status" aria-live="polite"><strong>{t('Counts from this file', '文件中的变化统计')}</strong>
           <p>{t('Added', '新增')}：{summary.counts.added.toLocaleString()} · {t('Removed', '删除')}：{summary.counts.removed.toLocaleString()} · {t('Modified', '修改')}：{summary.counts.modified.toLocaleString()} · {t('Total', '合计')}：{summary.rows.toLocaleString()}</p>
           <p>{t('Counts do not verify file completeness or sender identity.', '统计不验证文件是否完整或发送方身份。')}</p>

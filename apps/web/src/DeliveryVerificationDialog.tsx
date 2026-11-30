@@ -21,6 +21,10 @@ type Verification = {
   }
 }
 
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
 export default function DeliveryVerificationDialog({lang, onClose}: {lang: Lang; onClose: () => void}) {
   const title = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -99,12 +103,33 @@ export default function DeliveryVerificationDialog({lang, onClose}: {lang: Lang;
               {result.manifest.output.fields.map(field => <tr key={field.name}><td>{field.name}</td><td>{field.type}</td></tr>)}
             </tbody></table>
           </div>
-          <details><summary>{t('Recorded inputs', '清单记录的输入')}</summary><ul>
-            {result.manifest.inputs.map((input, index) => <li key={index}>
+          <details><summary>{t('Recorded inputs', '清单记录的输入')}</summary>
+            <p>{t('Input origins and accepted findings are recorded claims; this verification does not check the original inputs or sender.', '输入来源及已接受的异常是清单中的记录；本次核验不会检查原始输入或发送者身份。')}</p><ul>
+            {result.manifest.inputs.map((input, index) => {
+              const origin = record(input.original_import)
+              const summary = record(origin?.accepted_import_findings ?? input.accepted_import_findings)
+              const items = Array.isArray(summary?.items) ? summary.items.slice(0, 100).map(record).filter(item =>
+                item && typeof item.column === 'string' && typeof item.kind === 'string' && typeof item.count === 'number') : []
+              const names: Record<string, string> = {
+                invalid_conversion: t('Conversion failures', '转换失败'), numeric_representation: t('Numeric value or spelling changed', '数值或写法发生变化'),
+                json_representation: t('JSON value or structure changed', 'JSON 值或结构发生变化'), xlsx_formula_cache: t('Formula caches', '公式缓存'),
+                xlsx_error_cell: t('Excel error cells', 'Excel 错误单元格'),
+              }
+              return <li key={index}>
               {typeof input.name === 'string' ? input.name : t(`Input ${index + 1}`, `输入 ${index + 1}`)}
               {typeof input.revision === 'number' && ` · ${t('Revision', '版本')} ${input.revision}`}
               {typeof input.sha256 === 'string' && <> · <code>{input.sha256}</code></>}
-            </li>)}
+              {origin?.scope === 'root_import_only' && <p>{t('Root import only; earlier transformations and joined sources are not fully listed.', '仅列出根导入；此前的转换和关联来源并未完整列出。')}</p>}
+              {origin?.scope === 'unavailable' && <p>{t('Root import information was unavailable.', '根导入信息不可用。')}</p>}
+              {typeof origin?.name === 'string' && <p>{t('Original file', '原始文件')} · {origin.name}
+                {typeof origin.sha256 === 'string' && <> · <code>{origin.sha256}</code></>}</p>}
+              {summary && <><p>{t('Accepted import findings', '已接受的导入异常')}</p><ul>{items.map((item, itemIndex) => item && <li key={itemIndex}>
+                {String(item.column)} · {names[String(item.kind)] || String(item.kind)} · {Number(item.count).toLocaleString()}
+              </li>)}</ul>
+                {typeof summary.omitted === 'number' && summary.omitted > 0 && <p>{t(`${summary.omitted} findings omitted from the recorded summary.`, `记录的摘要中省略了 ${summary.omitted} 条异常。`)}</p>}
+                {Array.isArray(summary.items) && summary.items.length > 100 && <p>{t('Additional entries are not displayed.', '其余条目未显示。')}</p>}</>}
+              {!summary && <p>{t('No import-finding summary is recorded for this input.', '此输入未记录导入异常摘要。')}</p>}
+            </li>})}
           </ul></details>
         </section>}
       </div>

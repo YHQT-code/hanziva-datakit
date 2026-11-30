@@ -3,14 +3,16 @@ import { Check, CloudUpload, FileSpreadsheet, LoaderCircle, X } from 'lucide-rea
 import { display, request, type Dataset, type Lang, type Page } from './client'
 import { wrapDialogTab } from './dialogKeyboard'
 import { localizeError } from './errors'
+import { browserStore, readImportSnapshot, releaseImportSession, saveImportSnapshot, type ImportDraft } from './importDraft'
 
 type Upload = {token: string; name: string; size: number; format: string; choices: string[]; encoding?: string; delimiter?: string}
-type Entry = {upload: Upload; selection: string; sheets: string[]; encoding: string; delimiter: string; infer_types: boolean; column_types: Record<string, Record<string, string>>; json_text_columns: string[]; formula_acceptance?: Record<string, boolean>; error_acceptance?: Record<string, boolean>; sheetReviewRequired?: boolean; priorImportUncertain?: boolean; orderExercise?: boolean}
+type Entry = {upload: Upload; selection: string; sheets: string[]; encoding: string; delimiter: string; infer_types: boolean; column_types: Record<string, Record<string, string>>; json_text_columns: string[]; formula_acceptance?: Record<string, boolean>; error_acceptance?: Record<string, boolean>; invalid_acceptance?: Record<string, string>; representation_acceptance?: Record<string, string>; sheetReviewRequired?: boolean; priorImportUncertain?: boolean; orderExercise?: boolean}
 type ImportPreview = Page & {
   field_total: number; field_matches: number; field_offset: number; field_limit: number; next_field_offset: number | null
   flagged_fields: number; omitted_fields: number; row_preview_limited: boolean
   diagnostics_shortened: boolean
-  formula_count: number; formula_missing_cache_count: number; xlsx_error_cell_count: number
+  formula_count: number; formula_missing_cache_count: number; xlsx_error_cell_count: number; invalid_lock_fields: number; invalid_lock_values: number
+  representation_changed_fields: number; representation_changed_values: number
   truncated_cells: Record<string, 'shortened' | 'omitted'>[]
   source_rows?: Page['rows']
   source_truncated_cells?: ImportPreview['truncated_cells']
@@ -21,11 +23,10 @@ const TYPE_OPTIONS = [['text', 'Text'], ['integer', 'Integer'], ['number', 'Numb
 type SheetCommit = {datasets: Dataset[]; failures: {selection: string; error: string}[]}
 type ImportProgress = {current: string; completed: number; total: number; imported: number}
 type Unstaged = {name: string; reviewSheets?: boolean; wasExpired?: boolean}
-type Draft = {version: 1; entries: Entry[]; reviewed: Record<string, string>; unstaged?: (string | Unstaged)[]}
+type Draft = Omit<ImportDraft, 'entries' | 'unstaged'> & {entries: Entry[]; unstaged?: (string | Unstaged)[]}
 type StageFailure = Unstaged & {file?: File; error: string; orderExercise?: boolean}
-type UploadStatus = {staged: boolean; file_committed: boolean; sheets_committed: string[]; datasets: Dataset[]}
-type Props = {files: File[]; lang: Lang; orderExercise?: boolean; onDone: (items: Dataset[], exerciseDataset?: string) => void; onClose: () => void}
-const DRAFT_KEY = 'datakit.import-draft'
+type UploadStatus = {staged: boolean; file_committed: boolean; sheets_committed: string[]; file_removed?: boolean; sheets_removed?: string[]; datasets: Dataset[]}
+type Props = {files: File[]; lang: Lang; orderExercise?: boolean; draftId?: string; workspaceId?: string; onDone: (items: Dataset[], exerciseDataset?: string) => void; onClose: () => void}
 const SQLITE_WAL_ERROR = 'SQLite WAL-mode files may omit committed data. Create a standalone snapshot with datakit snapshot-sqlite, then import the snapshot.'
 const IMPORT_EXPIRED = 'The import preview expired. Select the file again.'
 
@@ -33,19 +34,13 @@ function importExpired(message: string) {
   return message.includes(IMPORT_EXPIRED) || message.includes(localizeError(IMPORT_EXPIRED, 'zh'))
 }
 
-export function readImportDraft(): Draft | undefined {
-  try {
-    const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? 'null') as Draft | null
-    if (draft?.version === 1 && Array.isArray(draft.entries) && (draft.entries.length ||
-      Array.isArray(draft.unstaged) && draft.unstaged.some(item => typeof item === 'string' || typeof item?.name === 'string'))) return draft
-  } catch { /* Session storage is optional. */ }
+export function readImportDraft(id?: string): Draft | undefined {
+  return readImportSnapshot(browserStore('sessionStorage'), browserStore('localStorage'), id) as Draft | undefined
 }
 
-function saveDraft(entries: Entry[], reviewed: Record<string, string>, unstaged: (string | Unstaged)[] = []) {
-  try {
-    if (entries.length || unstaged.length) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({version: 1, entries, reviewed, unstaged}))
-    else sessionStorage.removeItem(DRAFT_KEY)
-  } catch { /* Session storage is optional. */ }
+function saveDraft(id: string, workspaceId: string | undefined, entries: Entry[], reviewed: Record<string, string>, unstaged: (string | Unstaged)[] = []) {
+  return saveImportSnapshot(browserStore('sessionStorage'), navigator.locks && workspaceId ? browserStore('localStorage') : undefined,
+    {version: 1, id, workspace_id: workspaceId, updated_at: Date.now(), entries, reviewed, unstaged})
 }
 
 function importEntry(upload: Upload, failure?: StageFailure, orderExercise = false): Entry {
@@ -59,13 +54,17 @@ function importEntry(upload: Upload, failure?: StageFailure, orderExercise = fal
   }
 }
 
-export default function ImportDialog({files, lang, orderExercise = false, onDone, onClose}: Props) {
+export default function ImportDialog({files, lang, orderExercise = false, draftId: requestedDraftId, workspaceId, onDone, onClose}: Props) {
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
-  const [draft] = useState(() => files.length === 0 ? readImportDraft() : undefined)
+  const [draft] = useState(() => files.length === 0 ? readImportDraft(requestedDraftId) : undefined)
+  const [draftId] = useState(() => draft?.id || crypto.randomUUID().replaceAll('-', ''))
+  const [lockAcquired, setLockAcquired] = useState(false)
+  const [lockIssue, setLockIssue] = useState<'busy' | 'error'>()
+  const [crossTabUnavailable, setCrossTabUnavailable] = useState(false)
   const [restored, setRestored] = useState(!draft)
-  const [restoreError, setRestoreError] = useState('')
+  const [restoreError, setRestoreError] = useState(() => requestedDraftId && !draft ? t('This saved import is no longer available.', '这条保存的导入记录已不可用。') : '')
   const [retryLiveRecovery, setRetryLiveRecovery] = useState(false)
-  const [recovery, setRecovery] = useState<{finished: number; unavailable: number}>()
+  const [recovery, setRecovery] = useState<{finished: number; unavailable: number; removed: string[]}>()
   const [entries, setEntries] = useState<Entry[]>([])
   const [active, setActive] = useState(0)
   const [errors, setErrors] = useState<string[]>([])
@@ -103,11 +102,18 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
     previousEntry.selection === item.selection && previousEntry.encoding.trim() === item.encoding.trim() &&
     previousEntry.delimiter === item.delimiter
   const scope = sameFields ? previewResult?.page : undefined
+  const invalidScope = item && previousEntry && sameFields && JSON.stringify(baseSettings(item)) === JSON.stringify(baseSettings(previousEntry)) ? scope : undefined
   const fieldOptions = previewResult?.view === query ? scope?.columns : undefined
   const preview = previousEntry === item && previewResult?.view === query ? scope : undefined
 
   useEffect(() => { dialog.current?.showModal() }, [])
-  useEffect(() => { if (restored) saveDraft(entries, reviewed, [...stageFailures.map(({name, reviewSheets, wasExpired}) => ({name, reviewSheets, wasExpired})), ...unprocessed]) }, [restored, entries, reviewed, stageFailures, unprocessed])
+  useEffect(() => {
+    if (restored && lockAcquired) {
+      const unstaged = [...stageFailures.map(({name, reviewSheets, wasExpired}) => ({name, reviewSheets, wasExpired})), ...unprocessed]
+      const saved = saveDraft(draftId, workspaceId, entries, reviewed, unstaged)
+      setCrossTabUnavailable(Boolean(entries.length || unstaged.length) && !saved)
+    }
+  }, [restored, lockAcquired, workspaceId, entries, reviewed, stageFailures, unprocessed])
   useEffect(() => {
     mounted.current = true
     let cancelled = false
@@ -135,11 +141,31 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       setEntries(staged)
       setPending(false)
     }
-    if (draft) void recoverDraft()
-    else void stage()
+    let release: (() => void) | undefined
+    const start = async () => {
+      if (cancelled) return
+      setLockAcquired(true)
+      if (requestedDraftId && !draft) { setPending(false); return }
+      if (draft?.workspace_id && draft.workspace_id !== workspaceId) {
+        setRestoreError(t('This import belongs to a different workspace. Reopen that workspace to continue.', '此导入属于另一个工作区，请重新打开原工作区后继续。'))
+        setPending(false)
+        return
+      }
+      if (draft) await recoverDraft()
+      else await stage()
+    }
+    if (navigator.locks) {
+      void navigator.locks.request(`datakit-import-${draftId}`, {ifAvailable: true}, async lock => {
+        if (cancelled) return
+        if (!lock) { setLockIssue('busy'); setPending(false); return }
+        await start()
+        if (!cancelled) await new Promise<void>(resolve => { release = resolve })
+      }).catch(() => { if (!cancelled) { setLockIssue('error'); setPending(false) } })
+    } else void start()
     return () => {
       cancelled = true
       mounted.current = false
+      release?.()
     }
   }, [files])
 
@@ -151,10 +177,12 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
     try {
       const status = snapshot.entries.length ? await request<Record<string, UploadStatus>>('/uploads/status', {
         tokens: snapshot.entries.map(entry => entry.upload.token),
+        ...(snapshot.workspace_id ? {workspace_id: snapshot.workspace_id} : {}),
       }) : {}
       if (!mounted.current) return
       let finished = 0
       let unavailable = 0
+      const removed: string[] = []
       let exerciseDataset: string | undefined
       const remaining: Entry[] = []
       const expired: StageFailure[] = []
@@ -163,6 +191,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         if (entry.upload.format !== 'xlsx') {
           if (result.file_committed) {
             finished++
+            if (result.file_removed) removed.push(entry.upload.name)
             if (entry.orderExercise) exerciseDataset = result.datasets[0]?.id
             if (result.staged) void request('/uploads/' + entry.upload.token, undefined, 'DELETE').catch(() => {})
           }
@@ -171,6 +200,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
           continue
         }
         const committed = new Set(result.sheets_committed)
+        removed.push(...(result.sheets_removed ?? []).map(sheet => `${entry.upload.name} · ${sheet}`))
         const sheets = entry.sheets.filter(sheet => !committed.has(sheet))
         const awaitingSelection = entry.sheets.length === 0
         const choices = entry.upload.choices.filter(sheet => !committed.has(sheet))
@@ -199,7 +229,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         ? 'The staged workbook expired. Select it again and choose the worksheets still needed after checking your workspace.'
         : item.wasExpired ? 'The staged file expired. Check your workspace in another tab for an earlier import, then select the file again and review its settings.'
         : 'Select this file again after reloading.'})))])
-      setRecovery({finished, unavailable})
+      setRecovery({finished, unavailable, removed})
       setPreviewError('')
       setErrors([])
       setRestored(true)
@@ -212,9 +242,18 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
   }
 
   function closeDialog() {
-    saveDraft([], {})
+    if (!lockAcquired || restoreError) { releaseImportSession(browserStore('sessionStorage'), draftId); dialog.current?.close(); onClose(); return }
+    saveDraft(draftId, workspaceId, [], {})
     const known = new Set([...tokens.current, ...(draft?.entries.map(entry => entry.upload.token) ?? [])])
     for (const token of known) void request('/uploads/' + token, undefined, 'DELETE').catch(() => {})
+    dialog.current?.close()
+    onClose()
+  }
+
+  function saveForLater() {
+    const unstaged = [...stageFailures.map(({name, reviewSheets, wasExpired}) => ({name, reviewSheets, wasExpired})), ...unprocessed]
+    if (!saveDraft(draftId, workspaceId, entries, reviewed, unstaged)) { setCrossTabUnavailable(true); return }
+    releaseImportSession(browserStore('sessionStorage'), draftId)
     dialog.current?.close()
     onClose()
   }
@@ -270,7 +309,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       request<ImportPreview>('/uploads/' + item.upload.token + '/preview?' + query, settings(item), 'POST', controller.signal)
         .then(page => { if (!controller.signal.aborted) { setPreviewResult({entry: item, view: query, page}); setReviewed(previous => {
           const next = {...previous}; const key = reviewKey(item, item.selection)
-          if ((page.formula_count && !item.formula_acceptance?.[item.selection]) || (page.xlsx_error_cell_count && !item.error_acceptance?.[item.selection])) delete next[key]
+          if ((page.formula_count && !item.formula_acceptance?.[item.selection]) || (page.xlsx_error_cell_count && !item.error_acceptance?.[item.selection]) || (page.invalid_lock_values && !settings(item).accept_invalid) || (page.representation_changed_values && !settings(item).accept_representation_change)) delete next[key]
           else next[key] = JSON.stringify(settings(item))
           return next
         }) } }).catch(error => { if (!controller.signal.aborted) setPreviewError(error.message) })
@@ -278,9 +317,14 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [item, query])
 
-  function settings(entry: Entry) {
+  function baseSettings(entry: Entry) {
     const {selection, encoding, delimiter, infer_types} = entry
     return {selection, encoding: encoding.trim(), delimiter, infer_types, column_types: entry.column_types[selection || '__default__'] ?? {}, ...(entry.formula_acceptance?.[selection] ? {accept_formula_cache: true} : {}), ...(entry.error_acceptance?.[selection] ? {accept_xlsx_errors: true} : {}), ...(['json', 'jsonl'].includes(entry.upload.format) ? {json_text_columns: entry.json_text_columns} : {})}
+  }
+
+  function settings(entry: Entry) {
+    const base = baseSettings(entry)
+    return {...base, ...(entry.invalid_acceptance?.[entry.selection] === JSON.stringify(base) ? {accept_invalid: true} : {}), ...(entry.representation_acceptance?.[entry.selection] === JSON.stringify(base) ? {accept_representation_change: true} : {})}
   }
 
   function reviewKey(entry: Entry, selection: string) { return entry.upload.token + '\u0000' + selection }
@@ -406,6 +450,10 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       <button className="icon-button" aria-label={t('Close', '关闭')} onClick={closeDialog} disabled={loading}><X size={18}/></button>
     </header>
     <div className="dialog-body">
+      {lockIssue && <p className="error-banner" role="alert">{lockIssue === 'busy'
+        ? t('This import is open in another tab. Continue there, or close that browser tab and try again.', '此导入正在另一个标签页中打开。请在原标签页继续，或关闭原浏览器标签页后重试。')
+        : t('The browser could not reserve this import. Close this dialog and try again.', '浏览器无法为此导入取得独占锁，请关闭窗口后重试。')}</p>}
+      {crossTabUnavailable && <p className="error-banner" role="status">{t('This browser cannot save a recoverable import for another tab. Keep this tab open; closing the dialog discards the staged files.', '此浏览器无法保存可在其他标签页恢复的导入。请保持当前标签页打开；关闭导入窗口会丢弃暂存文件。')}</p>}
       {progress && <div className="import-progress">
         <p role="status">{stopping
           ? t('Stopping after the current item finishes…', '当前项完成后停止…')
@@ -423,11 +471,16 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
       )}</p>}
       {pending && <p className="inline-status" role="status"><LoaderCircle className="spin" size={16}/>{draft && !restored ? t('Recovering import…', '正在恢复导入…') : t('Reading files…', '正在读取文件…')}</p>}
       {item?.orderExercise && <p role="status">{t('These are synthetic orders. Review the conversion warnings before importing. The order identifiers are set to text to preserve leading zeros.', '这是合成订单。导入前请核对转换警告。订单号已设为文本，以保留前导零。')}</p>}
-      {restoreError && <div className="error-banner" role="alert">{restoreError} <button disabled={pending || loading} onClick={() => void (retryLiveRecovery ? recoverDraft({version: 1, entries, reviewed}, true) : recoverDraft())}>{t('Retry recovery', '重试恢复')}</button></div>}
+      {restoreError && <div className="error-banner" role="alert">{restoreError} <button disabled={pending || loading} onClick={() => void (retryLiveRecovery ? recoverDraft({version: 1, workspace_id: workspaceId, entries, reviewed}, true) : recoverDraft())}>{t('Retry recovery', '重试恢复')}</button></div>}
       {recovery && <p role="status">{t(
         `Import recovered. Available commit receipts ${recovery.finished}. Newly detected expired staged items ${recovery.unavailable}. Expired receipts cannot confirm whether an earlier import succeeded.`,
         `导入已恢复。找到 ${recovery.finished} 项可用的提交回执，本次发现 ${recovery.unavailable} 项暂存内容已失效。回执过期后无法据此确认此前是否已导入。`,
       )} {recovery.unavailable > 0 && t('Select the original files again for unavailable items.', '请重新选择无法恢复的原文件。')}</p>}
+      {recovery && recovery.removed.length > 0 && <div className="error-banner" role="alert">
+        <p>{t('The datasets created by these earlier imports were removed from the workspace. They will not be imported again automatically. Check the workspace and select the original files again if needed.', '以下项目先前导入生成的数据集已从工作区移除，系统不会自动重新导入。如有需要，请检查工作区后重新选择原文件。')}</p>
+        <ul>{recovery.removed.slice(0, 10).map((name, index) => <li key={index}>{name}</li>)}</ul>
+        {recovery.removed.length > 10 && <p>{t(`${recovery.removed.length - 10} more removed items.`, `另有 ${recovery.removed.length - 10} 项已移除。`)}</p>}
+      </div>}
       {(errors.length > 0 || stageFailures.length > 0) && <div role="alert">
         {errors.map(error => <div className="error-banner" key={error}>{error}</div>)}
         {stageFailures.map(({name, error}, index) => <div className="error-banner" key={index}>
@@ -448,7 +501,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
             aria-label={t(`Skip ${name}`, `跳过 ${name}`)}>{t('Skip this file', '跳过此文件')}</button>
         </div>)}
       </div>}
-      {errors.some(importExpired) && entries.length > 0 && <button disabled={pending || loading} onClick={() => void recoverDraft({version: 1, entries, reviewed}, true)}>{t('Check import status and recover', '核对导入状态并恢复')}</button>}
+      {errors.some(importExpired) && entries.length > 0 && <button disabled={pending || loading} onClick={() => void recoverDraft({version: 1, workspace_id: workspaceId, entries, reviewed}, true)}>{t('Check import status and recover', '核对导入状态并恢复')}</button>}
       {stageFailures.some(item => item.file) && <button disabled={pending || loading} onClick={() => void retryStaging()}>{t('Retry failed files', '重试失败文件')}</button>}
       {entries.length > 0 && !loading && !pending && <>
         <div className="import-tabs">{entries.map(({upload}, index) => <button className={active === index ? 'selected' : ''} key={upload.token} onClick={() => setActive(index)}><FileSpreadsheet size={15}/>{upload.name}</button>)}</div>
@@ -464,7 +517,8 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         </div>}
         {item?.upload.format === 'xlsx' && <div className="import-sheet-list"><strong>{t('Worksheets to import', '要导入的工作表')}</strong>{item.sheetReviewRequired && <p role="status">{t('This workbook was reselected after staging expired. No sheets are selected automatically. Open the workspace in another browser tab to check what is already imported, then choose and preview only the sheets still needed.', '此工作簿因暂存失效而重新选择，系统不会自动勾选工作表。可在另一个浏览器标签页打开工作区，核对已导入内容后，只勾选并预览仍需要的工作表。')}</p>}{item.upload.choices.map(sheet => <label key={sheet}><input type="checkbox" checked={item.sheets.includes(sheet)} onChange={event => setEntries(current => current.map((entry, index) => index === active ? {...entry, sheets: event.target.checked ? [...entry.sheets, sheet] : entry.sheets.filter(name => name !== sheet)} : entry))}/><span>{sheet} · {isReviewed(item, sheet) ? t('Previewed', '已预览') : t('Not previewed', '未预览')}</span></label>)}<p className="muted">{t('Select each chosen sheet above to preview it. Successful sheets remain imported if another sheet fails.', '请在上方选择并预览每张勾选的表；部分工作表失败时，成功项会保留。')}</p></div>}
         {previewError && <div className="error-banner" role="alert">{localizeError(previewError, lang)}</div>}
-        {previewError && importExpired(previewError) && <button disabled={pending || loading} onClick={() => void recoverDraft({version: 1, entries, reviewed}, true)}>{t('Check import status and recover', '核对导入状态并恢复')}</button>}
+        {previewError && item && ['csv', 'tsv'].includes(item.upload.format) && <p className="muted">{t('If automatic type detection cannot parse a field, turn off Detect field types to preview it as text. Choose field types, then turn detection back on if you want the remaining fields inferred.', '如果自动类型识别无法解析字段，请关闭“识别字段类型”以文本预览，选择字段类型后可重新开启识别，让其余字段自动推断。')}</p>}
+        {previewError && importExpired(previewError) && <button disabled={pending || loading} onClick={() => void recoverDraft({version: 1, workspace_id: workspaceId, entries, reviewed}, true)}>{t('Check import status and recover', '核对导入状态并恢复')}</button>}
         {previewError && item && ['json', 'jsonl'].includes(item.upload.format) && <div className="import-text-fields">
           <p>{t('If a field prevents JSON type inference, enter its exact name to preserve it as JSON text and retry the preview.', '如果某个字段导致 JSON 类型推断失败，可输入准确字段名，将其保留为 JSON 文本并重新预览。')}</p>
           <label>{t('Field name', '字段名')} <input value={jsonField} onChange={event => setJsonField(event.target.value)} /></label>
@@ -487,6 +541,14 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         {item && scope && scope.xlsx_error_cell_count > 0 && <div className="error-banner" role="alert">
           <p>{t(`This worksheet contains ${scope.xlsx_error_cell_count} Excel error cells. Error values are imported as text or may become null under a type lock.`, `该工作表有 ${scope.xlsx_error_cell_count} 个 Excel 错误单元格。错误值会作为文本导入，或在类型锁定后变为空值。`)}</p>
           <label className="checkbox-label"><input type="checkbox" checked={Boolean(item.error_acceptance?.[item.selection])} onChange={event => { const accepted = event.target.checked; setEntries(current => current.map((entry, index) => index === active ? {...entry, error_acceptance: {...entry.error_acceptance, [entry.selection]: accepted}} : entry)) }}/>{t('I reviewed this worksheet and accept its Excel error cells.', '我已核对该工作表，接受其中的 Excel 错误单元格。')}</label>
+        </div>}
+        {item && invalidScope && invalidScope.invalid_lock_values > 0 && <div className="error-banner" role="alert">
+          <p>{t(`${invalidScope.invalid_lock_values.toLocaleString()} values across ${invalidScope.invalid_lock_fields.toLocaleString()} fields cannot be converted and will become null. Review the flagged fields or change their types.`, `${invalidScope.invalid_lock_fields.toLocaleString()} 个字段共有 ${invalidScope.invalid_lock_values.toLocaleString()} 个值无法转换，将变为空值。请检查有警告的字段或更改字段类型。`)}</p>
+          <label className="checkbox-label"><input type="checkbox" checked={Boolean(settings(item).accept_invalid)} onChange={event => { const accepted = event.target.checked; setEntries(current => current.map((entry, index) => index === active ? {...entry, invalid_acceptance: {...entry.invalid_acceptance, [entry.selection]: accepted ? JSON.stringify(baseSettings(entry)) : ''}} : entry)) }}/>{t('I reviewed the conversion warnings and accept these null values.', '我已核对转换警告，接受这些值变为空值。')}</label>
+        </div>}
+        {item && invalidScope && invalidScope.representation_changed_values > 0 && <div className="error-banner" role="alert">
+          <p>{t(`${invalidScope.representation_changed_values.toLocaleString()} values in ${invalidScope.representation_changed_fields.toLocaleString()} fields change during type inference. Use the flagged-field filter to review them, or change the field types to preserve the source values.`, `${invalidScope.representation_changed_fields.toLocaleString()} 个字段共有 ${invalidScope.representation_changed_values.toLocaleString()} 个值在类型推断时发生变化。可筛选有警告的字段查看详情，或更改字段类型以保留原值。`)}</p>
+          <label className="checkbox-label"><input type="checkbox" checked={Boolean(settings(item).accept_representation_change)} onChange={event => { const accepted = event.target.checked; setEntries(current => current.map((entry, index) => index === active ? {...entry, representation_acceptance: {...entry.representation_acceptance, [entry.selection]: accepted ? JSON.stringify(baseSettings(entry)) : ''}} : entry)) }}/>{t('I accept these changes to the imported values or their representation.', '我接受这些导入值或其表示形式的变化。')}</label>
         </div>}
         {scope && <>
           <div className="import-field-navigation">
@@ -578,6 +640,7 @@ export default function ImportDialog({files, lang, orderExercise = false, onDone
         `${stageFailures.length} 个失败文件需要替换或重试后才能导入。`,
       )}</span>}
       <button onClick={closeDialog}>{t('Close', '关闭')}</button>
+      <button disabled={!lockAcquired || pending || crossTabUnavailable || !(entries.length || stageFailures.length || unprocessed.length)} onClick={saveForLater}>{t('Save for later', '保存并稍后继续')}</button>
       <button className="primary" onClick={() => void commit()} disabled={pending || !entries.length || unreviewed > 0 || entries.some(entry => entry.upload.format === 'xlsx' && !entry.sheets.length) || !preview || Boolean(previewError)}>
         <Check size={15}/> {t('Import', '导入')} {entries.length || ''}
       </button>

@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/write-notices.mjs && vite",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "build": "node scripts/write-notices.mjs && tsc --noEmit && vite build"
   },
   "dependencies": {

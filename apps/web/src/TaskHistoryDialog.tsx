@@ -24,6 +24,8 @@ type TaskReceipt = {
   has_comparison_receipt: boolean
   has_comparison_export_receipt: boolean
   has_comparison_input_schema: boolean
+  has_comparison_input_reviews: boolean
+  comparison_input_reviews_bound: boolean
   comparison_export_file: {filename: string; rows: number; bytes: number; sha256: string; can_reproduce: boolean} | null
 }
 
@@ -34,6 +36,9 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
   const [receipts, setReceipts] = useState<TaskReceipt[]>()
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [searchingId, setSearchingId] = useState(false)
+  const [searchedId, setSearchedId] = useState('')
   const t = (en: string, zh: string) => lang === 'zh' ? zh : en
   const labels = {
     queued: t('Queued', '排队中'), running: t('Running', '处理中'), committing: t('Saving', '正在保存'),
@@ -59,7 +64,13 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
 
   async function load(signal: AbortSignal) {
     const items = await request<TaskReceipt[]>('/jobs', undefined, 'GET', signal)
-    if (!signal.aborted) setReceipts(items)
+    if (!signal.aborted) { setReceipts(items); setSearchingId(false) }
+  }
+
+  async function findTask(signal: AbortSignal, id = search.trim()) {
+    if (!id) return
+    const items = await request<TaskReceipt[]>(`/jobs?task_id=${encodeURIComponent(id)}`, undefined, 'GET', signal)
+    if (!signal.aborted) { setReceipts(items); setSearchingId(true); setSearchedId(id) }
   }
 
   useEffect(() => {
@@ -77,7 +88,8 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
   function cancelTask(id: string) {
     void perform(async signal => {
       await request(`/jobs/${encodeURIComponent(id)}`, undefined, 'DELETE', signal)
-      await load(signal)
+      if (searchingId) await findTask(signal, searchedId)
+      else await load(signal)
     })
   }
 
@@ -92,6 +104,12 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
       const task = await request<{result: {conversion_receipt: ConversionReceipt}}>('/jobs/' + encodeURIComponent(id), undefined, 'GET', signal)
       const receipt = task.result.conversion_receipt
       if (!signal.aborted) saveJSON(receipt, receipt.filename + '.receipt.json')
+    })
+  }
+
+  function recoverConversion(id: string) {
+    void perform(async signal => {
+      await downloadPrepared(`/jobs/${encodeURIComponent(id)}/conversion-download`, '/convert/downloads', {}, signal)
     })
   }
 
@@ -111,6 +129,12 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
     })
   }
 
+  function recoverComparisonExport(id: string) {
+    void perform(async signal => {
+      await downloadPrepared(`/jobs/${encodeURIComponent(id)}/comparison-download`, '/report-downloads', {}, signal)
+    })
+  }
+
   function downloadComparisonInputSchema(id: string) {
     void perform(async signal => {
       const response = await fetch(`/api/jobs/${encodeURIComponent(id)}/comparison-input-schema`, {signal})
@@ -120,6 +144,20 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
     })
   }
 
+  function downloadComparisonInputReviews(id: string) {
+    void perform(async signal => {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(id)}/comparison-input-reviews`, {signal})
+      if (!response.ok) throw new Error(t('The comparison input review is unavailable.', '无法取得对比输入的导入复核记录。'))
+      const data = await response.blob()
+      if (!signal.aborted) saveFile(data, 'comparison-input-reviews.json')
+    })
+  }
+
+  const query = search.trim().toLocaleLowerCase()
+  const visibleReceipts = searchingId ? receipts : receipts?.filter(receipt =>
+    [receipt.id, receipt.dataset_id, receipt.kind, kindLabels[receipt.kind], receipt.state, labels[receipt.state],
+      ...receipt.input_versions.map(input => input.name)].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)))
+
   return <dialog ref={modal} className="dialog task-history-dialog" aria-labelledby={title}
     onKeyDown={wrapDialogTab} onCancel={event => {event.preventDefault(); close()}}>
     <header><div className="dialog-icon"><History size={19}/></div><div>
@@ -127,10 +165,21 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
       <p>{t('Up to 100 recent cleaning, conversion, comparison and pipeline tasks, including interrupted runs.', '最近最多 100 项清洗、格式转换、文件对比和流水线任务，包含中断的运行。')}</p>
     </div></header>
     <div className="dialog-body task-history-body">
+      <label className="task-history-search">{t('Filter recent tasks, or enter a full task ID', '筛选最近任务，或输入完整任务 ID')}
+        <input value={search} maxLength={128} onChange={event => setSearch(event.target.value)} />
+      </label>
+      <div className="task-history-actions">
+        <button disabled={working || !search.trim()} onClick={() => void perform(findTask)}>{t('Find task ID', '按任务 ID 查找')}</button>
+        {searchingId && <button disabled={working} onClick={() => {setSearch(''); void perform(load)}}>{t('Back to recent tasks', '返回最近任务')}</button>}
+      </div>
+      {!searchingId && <p>{t('The list shows the 100 most recent tasks. An exact ID can also find older tasks that are still retained.', '列表显示最近 100 项任务。输入完整 ID 还可查找仍保留的较早任务。')}</p>}
+      {searchingId && <p>{t('Result for task ID', '查询的任务 ID')} · <code>{searchedId}</code></p>}
       {working && <p role="status">{t('Working…', '处理中…')}</p>}
       {error && <p className="error-banner" role="alert">{localizeError(error, lang)}</p>}
-      {receipts?.length === 0 && <p>{t('No workspace tasks yet.', '暂无工作区任务。')}</p>}
-      {receipts?.map(receipt => {
+      {receipts && visibleReceipts?.length === 0 && <p role="status">{searchingId
+        ? t('No retained task has this ID. It may still be starting, or its record may have expired.', '没有找到此 ID 对应的保留任务。任务可能仍在启动，也可能记录已过期。')
+        : query ? t('No recent tasks match this filter.', '最近任务中没有符合筛选条件的记录。') : t('No workspace tasks yet.', '暂无工作区任务。')}</p>}
+      {visibleReceipts?.map(receipt => {
         const source = receipt.input_versions.find(input => input.id === receipt.dataset_id)
         const name = source?.name ?? receipt.dataset_id
         const kind = kindLabels[receipt.kind]
@@ -158,16 +207,18 @@ export default function TaskHistoryDialog({lang, onClose}: {lang: Lang; onClose:
             </dl>
             {cancellable && <button disabled={working} onClick={() => cancelTask(receipt.id)}>{t('Cancel task', '取消任务')}</button>}
             {receipt.can_download_delivery && <button disabled={working} onClick={() => downloadDelivery(receipt.id)}>{t('Download delivery ZIP', '下载交付 ZIP')}</button>}
-            {receipt.has_comparison_export_receipt && <><p>{t('The file was prepared for download; this does not confirm it was saved. The temporary download expires, so export again if needed.', '文件已准备供下载，但不能确认浏览器已保存。临时下载会过期，需要时请重新导出。')}</p><p>{receipt.comparison_export_file?.can_reproduce ? t('Use this receipt and the recorded original files to reproduce the comparison in DataKit.', '可用这份回执和记录的原始文件，在 DataKit 中复算对比。') : t('The receipt supports file verification. Reproduction requires a complete record of the original inputs and transformations.', '可用这份回执核验文件。复算需要完整的原始输入和处理步骤记录。')}</p><button disabled={working} onClick={() => downloadComparisonExportReceipt(receipt.id)}>{t('Download export receipt', '下载导出回执')}</button></>}
+            {receipt.has_comparison_export_receipt && <><p>{t('The temporary download may have expired. Recover from retained snapshots; the regenerated file must match the original receipt. Older receipts require their recorded revisions to remain current.', '临时下载可能已经过期。可从保留的快照恢复，重新生成的文件必须与原回执一致；旧回执要求记录的输入版本仍为当前版本。')}</p><p>{receipt.comparison_export_file?.can_reproduce ? t('Use this receipt and the recorded original files to reproduce the comparison in DataKit.', '可用这份回执和记录的原始文件，在 DataKit 中复算对比。') : t('The receipt supports file verification. Reproduction requires a complete record of the original inputs and transformations.', '可用这份回执核验文件。复算需要完整的原始输入和处理步骤记录。')}</p><button disabled={working} onClick={() => recoverComparisonExport(receipt.id)}>{t('Recover comparison file', '恢复对比文件')}</button> <button disabled={working} onClick={() => downloadComparisonExportReceipt(receipt.id)}>{t('Download export receipt', '下载导出回执')}</button></>}
             {receipt.has_comparison_input_schema && <button disabled={working} onClick={() => downloadComparisonInputSchema(receipt.id)}>{t('Download input field types', '下载输入字段类型')}</button>}
+            {receipt.has_comparison_input_reviews && <><button disabled={working} onClick={() => downloadComparisonInputReviews(receipt.id)}>{t('Download input import review', '下载输入导入复核记录')}</button>
+              {!receipt.comparison_input_reviews_bound && <p>{t('The receipt was too large to include an input-review digest; this separate record cannot be checked against it.', '回执空间不足，未记录导入复核摘要校验值，单独文件无法与该回执核对。')}</p>}</>}
             {receipt.has_comparison_receipt && <><p>{t('The summary is retained. Run the comparison again to view or export row details.', '已保留对比摘要。如需查看或导出记录明细，请重新对比。')}</p><button disabled={working} onClick={() => downloadComparisonReceipt(receipt.id)}>{t('Download comparison summary', '下载对比摘要')}</button></>}
-            {receipt.conversion_filename && <><p>{t('The receipt remains available here. To obtain the converted file again, preview and export it again.', '这里可下载转换回执。如需再次获取转换文件，请重新预览并导出。')}</p><button disabled={working} onClick={() => downloadConversionReceipt(receipt.id)}>{t('Download receipt JSON', '下载回执 JSON')}</button></>}
+            {receipt.conversion_filename && <><p>{t('Recover from retained input revisions. Each generated file must match the original receipt; the ZIP container itself may differ. If inputs are missing or the files differ, preview and export again.', '可从保留的输入版本恢复。每个生成文件必须与原回执一致；ZIP 包本身可能不同。如果输入已清理或文件不同，请重新预览并导出。')}</p><button disabled={working} onClick={() => recoverConversion(receipt.id)}>{t('Recover converted file', '恢复转换文件')}</button> <button disabled={working} onClick={() => downloadConversionReceipt(receipt.id)}>{t('Download receipt JSON', '下载回执 JSON')}</button></>}
           </div>
         </details>
       })}
     </div>
     <footer>
-      <button disabled={working} onClick={() => void perform(load)}>{t('Refresh', '刷新')}</button>
+      <button disabled={working} onClick={() => void perform(signal => searchingId ? findTask(signal, searchedId) : load(signal))}>{t('Refresh', '刷新')}</button>
       <button autoFocus onClick={close}>{t('Close', '关闭')}</button>
     </footer>
   </dialog>
