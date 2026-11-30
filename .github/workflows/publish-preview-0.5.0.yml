@@ -1,0 +1,53 @@
+name: Publish verified DataKit 0.5.0 preview
+
+on:
+  push:
+    branches: [codex/publish-datakit-v0.5.0]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2e322698e55d734c33f0f72990f74192680371f2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download and check the verified candidate wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh run view 46339786614 --repo YHQT-code/hanziva-datakit --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 46339786614 --repo YHQT-code/hanziva-datakit --json headSha --jq .headSha)" = 2e322698e55d734c33f0f72990f74192680371f2
+          gh run download 46339786614 --repo YHQT-code/hanziva-datakit --name datakit-wheel --dir "$RUNNER_TEMP/datakit-wheel"
+          python scripts/wheel_checksum.py verify "$RUNNER_TEMP/datakit-wheel"
+          cd "$RUNNER_TEMP/datakit-wheel"
+          printf '%s  %s\n' 'bbb286744400a746f184ff06bac2453e3cc50a85f945a9b3c745fe8180f12c06' 'hanziva_datakit-0.5.0-py3-none-any.whl' | sha256sum --check
+      - name: Publish the verified public preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          repo=YHQT-code/hanziva-datakit
+          tag=v0.5.0
+          candidate=2e322698e55d734c33f0f72990f74192680371f2
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo 'A release for this tag already exists; refusing to replace it.'
+            exit 1
+          fi
+          if existing=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null); then
+            if [ "$existing" != "$candidate" ]; then
+              echo 'The tag exists at another commit; refusing to replace it.'
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$candidate" >/dev/null
+          fi
+          cp docs/release-notes-0.5.0.md "$RUNNER_TEMP/release-notes.md"
+          printf '\n## Release verification\n\nThe candidate passed all 15 jobs in [Build and verify](https://github.com/YHQT-code/hanziva-datakit/actions/runs/46339786614): Linux, macOS and Windows with Python 3.11 and 3.12, installed-wheel checks, frontend build and Docker.\n' >> "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" "$RUNNER_TEMP/datakit-wheel/hanziva_datakit-0.5.0-py3-none-any.whl" "$RUNNER_TEMP/datakit-wheel/hanziva_datakit-0.5.0-py3-none-any.whl.sha256" --repo "$repo" --verify-tag --prerelease --title 'HANZIVA DataKit 0.5.0 public preview' --notes-file "$RUNNER_TEMP/release-notes.md"
