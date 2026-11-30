@@ -79,7 +79,7 @@
         <pre><code>datakit run import_edge_cases.pipeline.json --preview
 datakit run import_edge_cases.pipeline.json --output orders.cleaned.parquet</code></pre>
         <p>预期输出 7 行，质量分 <strong id="quality-score">98.37</strong>，门槛 <span id="quality-minimum">90</span>。核对 00124 的空值、00126 的空字符串和精确金额，以及 00125 的两项修正。</p>
-        <div class="actions"><a href="https://github.com/YHQT-code/hanziva-datakit/blob/v0.4.0/docs/edge-case-walkthrough.md">查看对应版本的完整教程</a><button type="button" data-brief-service="diagnosis" data-brief-case="workbench" hidden>准备文件诊断简报</button></div>
+        <div class="actions"><a href="https://github.com/YHQT-code/hanziva-datakit/blob/v0.5.0/docs/edge-case-walkthrough.md">查看对应版本的完整教程</a><button type="button" data-brief-service="diagnosis" data-brief-case="workbench" hidden>准备文件诊断简报</button></div>
       </details>
       <details class="detail" id="monthly-reconciliation">
         <summary>每月对账示例</summary>
@@ -184,9 +184,9 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
 
     <section class="section shell" id="release" aria-labelledby="release-title">
       <header class="section-heading">
-        <div><h2 id="release-title">获取 DataKit</h2><p><span id="case-version">v0.4.0</span> · 公开预览 · <a href="LICENSE.txt">MIT 许可</a></p></div>
+        <div><h2 id="release-title">获取 DataKit</h2><p><span id="case-version">v0.5.0</span> · 公开预览 · <a href="LICENSE.txt">MIT 许可</a></p></div>
       </header>
-      <div class="actions"><a class="button primary" href="https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.4.0">下载发行版与校验值</a> <a href="https://github.com/YHQT-code/hanziva-datakit/tree/v0.4.0">查看对应版本源码</a> <a href="https://github.com/YHQT-code/hanziva-datakit/blob/v0.4.0/docs/troubleshooting.md">安装与恢复</a></div>
+      <div class="actions"><a class="button primary" href="https://github.com/YHQT-code/hanziva-datakit/releases/tag/v0.5.0">下载发行版与校验值</a> <a href="https://github.com/YHQT-code/hanziva-datakit/tree/v0.5.0">查看对应版本源码</a> <a href="https://github.com/YHQT-code/hanziva-datakit/blob/v0.5.0/docs/troubleshooting.md">安装与恢复</a></div>
       <details class="detail">
         <summary>性能与使用边界</summary>
         <p>历史基准 v0.1.0。Apple M1 Max、32 GiB 上的 100 万行合成 CSV，从解码到首屏数据中位数 4.17 秒。已导入 Parquet 首屏 8.3 毫秒，筛选排序三次中最长 147.8 毫秒。结果使用系统缓存，计算时间不含浏览器绘制。单文件 Web 上传上限 256 MiB。</p>
@@ -208,7 +208,7 @@ datakit diff previous.parquet current-delivery/data/result.parquet --key order_i
       <div class="actions">
         <button type="button" data-brief-service="diagnosis" data-brief-case="support" hidden>诊断文件问题</button>
         <button type="button" data-brief-service="workflow" data-brief-case="support" hidden>定制处理流程</button>
-        <a class="button" id="technical-contact" href="mailto:ethan18829@gmail.com?subject=HANZIVA%20Labs%20DataKit">技术咨询 · ethan18829@gmail.com</a>
+        <p>技术咨询地址准备中。可先在本机保存需求简报。</p>
       </div>
       <details class="detail" id="brief" hidden>
         <summary>需求简报</summary>

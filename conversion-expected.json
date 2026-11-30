@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.4.0",
+  "engine_version": "0.5.0",
   "inputs": [
     {
       "name": "reconciliation_previous.csv",
@@ -40,6 +40,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 44,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "c96f5b6a3e262b9aa58da6fbc0c5554e22d55c95af2ea1c7688e8973041823cf"
     },
     {
@@ -47,6 +61,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 44,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "15c0e46dbf2b66bb5a58f17cd26cd2b64526f27e86323e1ba19b5cb132048231"
     },
     {
@@ -54,6 +82,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 44,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "42922108eedaa496e73b925dd92c0ac5e8f13ae2bd39b434957b77562aecf401"
     },
     {
@@ -61,6 +103,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 47,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "2a020e6402df1340162be57c28f24740697a7c3c64d27565468b41ce06c5c7fe"
     },
     {
@@ -68,6 +124,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 44,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "c96f5b6a3e262b9aa58da6fbc0c5554e22d55c95af2ea1c7688e8973041823cf"
     },
     {
@@ -75,6 +145,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 44,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "b427ac8ec32b1850fea1bf76a330db77ca9edcef563033266170851432f7e178"
     },
     {
@@ -82,6 +166,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 44,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "7cceb89b48b984f4cc76cdc119bef3b24330e6247725c7aea5b7dfe9e532895f"
     },
     {
@@ -89,6 +187,20 @@
       "rows": 1,
       "columns": 3,
       "bytes": 43,
+      "field_schema": [
+        {
+          "name": "order_number",
+          "type": "String"
+        },
+        {
+          "name": "amount",
+          "type": "Decimal(precision=38, scale=2)"
+        },
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ],
       "sha256": "cdee90617f9351379c583880147e63cf68fabbf34cbbed5d6a2ca1fa1e3781b9"
     }
   ]
