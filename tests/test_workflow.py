@@ -1,4 +1,5 @@
 from hashlib import sha256
+from contextlib import closing
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -1520,7 +1521,7 @@ def test_schema_five_without_migration_history_remains_readable(tmp_path):
 def test_restore_updates_migration_backup_information(tmp_path):
     root = tmp_path / 'workspace'
     Workspace(root).add('old.csv', pl.DataFrame({'id': [1]}))
-    with sqlite3.connect(root / 'catalog.sqlite3') as db:
+    with closing(sqlite3.connect(root / 'catalog.sqlite3')) as db, db:
         db.execute('ALTER TABLE versions DROP COLUMN snapshot_sha256')
         db.execute('PRAGMA user_version=4')
     replacement = Workspace(tmp_path / 'replacement')
@@ -1531,7 +1532,7 @@ def test_restore_updates_migration_backup_information(tmp_path):
         before = payload(client.get('/api/workspace/recovery'))
         assert before['migration_occurred'] and before['pre_migration_backup']['available']
         restored = client.post('/api/workspace/restore', files={'file': ('backup.zip', archive.read_bytes())})
-        assert restored.is_success
+        assert restored.is_success, restored.text
         after = payload(client.get('/api/workspace/recovery'))
         assert not after['migration_occurred'] and after['pre_migration_backup'] is None
         assert Path(before['pre_migration_backup']['path']).exists()
