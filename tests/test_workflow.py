@@ -3,6 +3,7 @@ from contextlib import closing
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 import json
 import sqlite3
 import subprocess
@@ -26,6 +27,20 @@ from datakit.pipeline import run_pipeline
 from datakit.store import Workspace, page
 
 CSV = b"id;city;quantity\n1; Paris ;4\n2;Lyon;\n3;Paris;9\n"
+
+
+def test_snapshot_identity_compares_windows_path_and_handle_ctime_separately(monkeypatch):
+    path = SimpleNamespace(st_dev=1, st_ino=2, st_size=100, st_mtime_ns=3, st_ctime_ns=4)
+    descriptor = SimpleNamespace(st_dev=1, st_ino=2, st_size=100, st_mtime_ns=3, st_ctime_ns=5)
+    with monkeypatch.context() as context:
+        context.setattr('datakit.store.os.name', 'nt')
+        assert Workspace._snapshot_matches_open_file(path, descriptor)
+        descriptor.st_size += 1
+        assert not Workspace._snapshot_matches_open_file(path, descriptor)
+    descriptor.st_size -= 1
+    with monkeypatch.context() as context:
+        context.setattr('datakit.store.os.name', 'posix')
+        assert not Workspace._snapshot_matches_open_file(path, descriptor)
 
 
 def test_cli_comparison_does_not_depend_on_web_api(tmp_path):

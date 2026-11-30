@@ -713,6 +713,15 @@ class Workspace:
     def _snapshot_identity(details):
         return (details.st_dev, details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns)
 
+    @classmethod
+    def _snapshot_matches_open_file(cls, path_details, descriptor_details):
+        path_identity = cls._snapshot_identity(path_details)
+        descriptor_identity = cls._snapshot_identity(descriptor_details)
+        # Windows can report different ctime values for stat(path) and fstat(fd)
+        # for the same file. Compare each source's complete identity over time.
+        return (path_identity[:-1] == descriptor_identity[:-1] if os.name == 'nt'
+                else path_identity == descriptor_identity)
+
     def _remember_verified_snapshot(self, name, checksum, details):
         self._verified_snapshots[name] = (checksum, self._snapshot_identity(details))
         self._verified_snapshots.move_to_end(name)
@@ -735,13 +744,14 @@ class Workspace:
                 return path
             digest = hashlib.sha256()
             with path.open('rb') as source:
-                if self._snapshot_identity(os.fstat(source.fileno())) != identity:
+                opened = os.fstat(source.fileno())
+                if not self._snapshot_matches_open_file(before, opened):
                     raise SnapshotUnavailable(f'Snapshot changed during verification: {name}')
                 while chunk := source.read(1024 * 1024):
                     if check_cancel is not None:
                         check_cancel()
                     digest.update(chunk)
-                if self._snapshot_identity(os.fstat(source.fileno())) != identity:
+                if self._snapshot_identity(os.fstat(source.fileno())) != self._snapshot_identity(opened):
                     raise SnapshotUnavailable(f'Snapshot changed during verification: {name}')
             if self._snapshot_identity(path.stat()) != identity:
                 raise SnapshotUnavailable(f'Snapshot changed during verification: {name}')
