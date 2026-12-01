@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-**[Explore the seven-order demo](https://yhqt-code.github.io/hanziva-datakit/#workbench)** on the Chinese project site.
+**[Try the English seven-order exercise](https://yhqt-code.github.io/hanziva-labs/datakit/)** · [中文演示](https://yhqt-code.github.io/hanziva-datakit/#workbench)
 
 HANZIVA DataKit is an open-source, local-first data workbench for browsing, cleaning, validating, comparing, and visualizing tabular files. It runs on your computer with no account, API key, or telemetry.
 
