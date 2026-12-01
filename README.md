@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+**[Explore the seven-order demo](https://yhqt-code.github.io/hanziva-datakit/#workbench)** on the Chinese project site.
+
 HANZIVA DataKit is an open-source, local-first data workbench for browsing, cleaning, validating, comparing, and visualizing tabular files. It runs on your computer with no account, API key, or telemetry.
 
 For a SQLite database in WAL mode, first run `datakit snapshot-sqlite /path/to/source.db --output snapshot.sqlite` on the computer holding the original database and its WAL files, then import `snapshot.sqlite`. Copying only the main database file can omit committed rows. The source application must provide an accessible, consistent database and any required WAL files; a snapshot cannot recover files that are already missing. Use a new output path.

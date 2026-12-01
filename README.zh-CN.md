@@ -4,6 +4,8 @@
 
 [English](README.md)
 
+**[打开七行订单网页演示](https://yhqt-code.github.io/hanziva-datakit/#workbench)**，从合成样本查看导入和修订效果。
+
 HANZIVA DataKit 是本地优先的开源数据工作台。可用浏览器、命令行或 Python SDK 查看、清洗、验证、分析和对比表格。数据在本机处理，无需账户、API Key 或模型。
 
 如果 SQLite 数据库处于 WAL 模式，请在保存原数据库及其 WAL 文件的电脑上先运行 `datakit snapshot-sqlite /原路径/source.db --output snapshot.sqlite`，再导入生成的 `snapshot.sqlite`。单独复制数据库主文件可能遗漏已提交记录。原应用需提供可访问且一致的数据库及所需 WAL 文件；已经丢失的文件无法通过快照找回。输出路径必须是新文件。
